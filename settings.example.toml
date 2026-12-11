@@ -63,6 +63,15 @@ rate = 0
 
 
 [look]
+# "subtitles" - just the floating atom in the corner, and what Osiris says as
+#               subtitles at the bottom of the screen. Click the atom to type.
+# "panel"     - the atom and the text together in one small window.
+layout = "subtitles"
+
+atom_size = 84           # size of the floating atom ("subtitles" layout)
+subtitle_size = 20       # size of the subtitle text
+subtitle_width = 900     # widest the subtitles get, in pixels
+
 # "atom", "orb", "light" or "gold"
 theme = "atom"
 
@@ -70,7 +79,7 @@ theme = "atom"
 frameless = true
 
 hide_after_seconds = 8   # how long the window stays after answering
-width = 400              # window width in pixels
+width = 400              # window width in pixels ("panel" layout)
 
 # Change any colour of the theme. Colours are written like "#ff4f8b".
 # Pick colours at https://htmlcolorcodes.com. Remove the # in front of a line to use it.

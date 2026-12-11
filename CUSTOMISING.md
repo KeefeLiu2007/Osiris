@@ -23,6 +23,7 @@ Every setting has a note above it explaining what it does. The main ones:
 | `personality` | How it talks. Try "You are a pirate. Speak like one." |
 | `[ai] provider` | `"claude"` (smartest, needs an API key) or `"ollama"` (free, runs on your Mac). |
 | `[voice] name` / `rate` | Which voice it uses and how fast it talks. |
+| `[look] layout` | `"subtitles"` (just the floating atom, with words as subtitles at the bottom of the screen) or `"panel"` (the atom and the text together in one small window). |
 | `[look] theme` | `"atom"`, `"orb"`, `"light"` or `"gold"`. |
 | `[look.colours]` | Change any colour, such as the background or the atom's colour when listening. |
 | `[weather] location` | Your town, if the automatic one is wrong. |
