@@ -47,6 +47,20 @@ ollama_url = "http://localhost:11434"
 
 
 [speech]
+# Which speech recognizer writes down your requests (the wake word always uses the small one):
+#   "whisper" - much better with accents. Free and runs on your Mac. (recommended)
+#   "vosk"    - the small, basic one. Use it if Whisper is too slow on your Mac.
+recognizer = "whisper"
+
+# How good (and how big) the Whisper model is. It downloads once, the first time.
+#   "base.en"   - fastest, ~150 MB
+#   "small.en"  - good with accents, ~500 MB (recommended)
+#   "medium.en" - best with strong accents, ~1.5 GB, slower (a second or two per request)
+whisper_model = "small.en"
+
+# Words Whisper should expect: names, places or words it keeps getting wrong.
+hint = "Ollama, Claude, Spotify."
+
 listen_seconds = 8      # how long it waits for your request after you say its name
 follow_up_seconds = 6   # after answering, how long it listens for a follow-up (0 = off)
 
@@ -63,6 +77,15 @@ rate = 0
 
 
 [look]
+# "subtitles" - just the floating atom in the corner, and what Osiris says as
+#               subtitles at the bottom of the screen. Click the atom to type.
+# "panel"     - the atom and the text together in one small window.
+layout = "subtitles"
+
+atom_size = 84           # size of the floating atom ("subtitles" layout)
+subtitle_size = 20       # size of the subtitle text
+subtitle_width = 900     # widest the subtitles get, in pixels
+
 # "atom", "orb", "light" or "gold"
 theme = "atom"
 
@@ -70,7 +93,7 @@ theme = "atom"
 frameless = true
 
 hide_after_seconds = 8   # how long the window stays after answering
-width = 400              # window width in pixels
+width = 400              # window width in pixels ("panel" layout)
 
 # Change any colour of the theme. Colours are written like "#ff4f8b".
 # Pick colours at https://htmlcolorcodes.com. Remove the # in front of a line to use it.

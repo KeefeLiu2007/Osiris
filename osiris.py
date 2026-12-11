@@ -26,6 +26,7 @@ from pathlib import Path
 import config
 import skills
 from brain import Brain
+from hearing import Transcriber, strip_name
 from config import HERE, SETTINGS
 
 NAME = SETTINGS["assistant"]["name"]
@@ -151,6 +152,20 @@ def _rounded_rect(canvas, x1, y1, x2, y2, r, **kw):
     return canvas.create_polygon(pts, smooth=True, **kw)
 
 
+def load_theme():
+    look = SETTINGS["look"]
+    t = dict(THEMES.get(look["theme"], THEMES["atom"]))
+    t["states"] = dict(t["states"])
+    # Colours you changed in settings.toml
+    names = {"panel": "panel", "text": "fg", "dim_text": "dim", "field": "field", "border": "border"}
+    for key, value in (look.get("colours") or {}).items():
+        if key in names:
+            t[names[key]] = value
+        elif key in t["states"]:
+            t["states"][key] = value
+    return t
+
+
 class Window:
     """A small, rounded, always-on-top window in the top-right corner of the screen."""
 
@@ -160,15 +175,7 @@ class Window:
 
     def __init__(self, on_typed):
         look = SETTINGS["look"]
-        self.t = dict(THEMES.get(look["theme"], THEMES["atom"]))
-        self.t["states"] = dict(self.t["states"])
-        # Colours you changed in settings.toml
-        names = {"panel": "panel", "text": "fg", "dim_text": "dim", "field": "field", "border": "border"}
-        for key, value in (look.get("colours") or {}).items():
-            if key in names:
-                self.t[names[key]] = value
-            elif key in self.t["states"]:
-                self.t["states"][key] = value
+        self.t = load_theme()
         self.WIDTH = int(look.get("width", 400))
         if self.t["emblem"] == "atom":
             self.EMBLEM = 72
@@ -349,6 +356,8 @@ class Window:
         """A glowing nucleus with three electrons racing around tilted orbits."""
         c, t = self.canvas, self.t
         col = self.colour
+        bare = getattr(self, "bare", False)  # floating on the desktop with nothing behind it
+        shadow = "#0c0c14"
         # Electrons move faster when Osiris is busy.
         self.spin = getattr(self, "spin", 0.0) + {"idle": 0.03, "listening": 0.12,
                                                    "thinking": 0.2, "speaking": 0.14}[self.state]
@@ -365,8 +374,12 @@ class Window:
             pts = []
             for i in range(steps + 1):
                 pts.extend(point(2 * math.pi * i / steps))
-            c.create_line(pts, fill=_mix(t["panel"], col, 0.22), width=4, smooth=True, tags="emblem")
-            c.create_line(pts, fill=_mix(t["panel"], col, 0.8), width=1.5, smooth=True, tags="emblem")
+            if bare:
+                c.create_line(pts, fill=shadow, width=4.5, smooth=True, tags="emblem")
+                c.create_line(pts, fill=col, width=2, smooth=True, tags="emblem")
+            else:
+                c.create_line(pts, fill=_mix(t["panel"], col, 0.22), width=4, smooth=True, tags="emblem")
+                c.create_line(pts, fill=_mix(t["panel"], col, 0.8), width=1.5, smooth=True, tags="emblem")
 
             # The electron, with a short fading tail behind it.
             ang = self.spin * (1 + 0.15 * k) + k * 2.1
@@ -374,21 +387,28 @@ class Window:
                 tx, ty = point(ang - j * 0.12)
                 r = 1.2 + 0.3 * (5 - j)
                 c.create_oval(tx - r, ty - r, tx + r, ty + r, outline="",
-                              fill=_mix(t["panel"], col, 0.15 * (6 - j)), tags="emblem")
+                              fill=_mix(shadow if bare else t["panel"], col, 0.15 * (6 - j)), tags="emblem")
             ex, ey = point(ang)
-            for r, mix in ((6.5, 0.3), (4.5, 0.6)):
+            rings = ((6.5, 0.0), (5, 1.0)) if bare else ((6.5, 0.3), (4.5, 0.6))
+            for r, mix in rings:
                 c.create_oval(ex - r, ey - r, ex + r, ey + r, outline="",
-                              fill=_mix(t["panel"], col, mix), tags="emblem")
+                              fill=_mix(shadow if bare else t["panel"], col, mix), tags="emblem")
             c.create_oval(ex - 3, ey - 3, ex + 3, ey + 3, outline="",
                           fill=_mix(col, "#ffffff", 0.6), tags="emblem")
 
         # Glowing nucleus in the middle.
         glow = R * (0.16 + 0.06 * pulse)
-        for i in range(5, 0, -1):
-            rr = glow + i * 1.8
-            c.create_oval(x - rr, y - rr, x + rr, y + rr, outline="",
-                          fill=_mix(t["panel"], col, 0.12 + (5 - i) * 0.1), tags="emblem")
-        core = R * (0.15 + 0.03 * pulse)
+        if bare:
+            rr = glow + 6
+            c.create_oval(x - rr, y - rr, x + rr, y + rr, outline=col, width=1.5, tags="emblem")
+            rr = R * 0.2 + 2.5
+            c.create_oval(x - rr, y - rr, x + rr, y + rr, outline="", fill=shadow, tags="emblem")
+        else:
+            for i in range(5, 0, -1):
+                rr = glow + i * 1.8
+                c.create_oval(x - rr, y - rr, x + rr, y + rr, outline="",
+                              fill=_mix(t["panel"], col, 0.12 + (5 - i) * 0.1), tags="emblem")
+        core = R * (0.2 if bare else 0.15 + 0.03 * pulse)
         c.create_oval(x - core, y - core, x + core, y + core, outline="", fill=col, tags="emblem")
         hi = core * 0.45
         c.create_oval(x - hi - core * 0.3, y - hi - core * 0.3, x + hi - core * 0.3, y + hi - core * 0.3,
@@ -428,12 +448,174 @@ class Window:
         self._layout()
 
 
+class SubtitleWindow(Window):
+    """Just the floating atom in the corner, with what Osiris says as subtitles
+    at the bottom of the screen. Click the atom to type instead of talking."""
+
+    SIZE = 120  # the atom's little window
+
+    def __init__(self, on_typed):
+        look = SETTINGS["look"]
+        self.t = load_theme()
+        self.EMBLEM = int(look.get("atom_size", 84))
+        self.SIZE = self.EMBLEM + 36
+        self.bare = True  # draw without the dark panel behind
+        self.on_typed = on_typed
+        self.hide_job = None
+        self.state = "idle"
+        self.colour = self.t["states"]["idle"]
+        self.phase = 0.0
+        self.heard_text = self.answer_text = ""
+        self.typing = False
+
+        # The atom
+        self.root = tk.Tk()
+        self.root.title(NAME)
+        self.canvas = self._floating(self.root, self.SIZE, self.SIZE)
+        self.ex = self.ey = self.SIZE / 2
+        self.canvas.bind("<ButtonPress-1>", self._press)
+        self.canvas.bind("<B1-Motion>", self._drag_move)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        sw = self.root.winfo_screenwidth()
+        self.root.geometry(f"{self.SIZE}x{self.SIZE}+{sw - self.SIZE - 16}+30")
+
+        # The subtitles
+        self.subs = tk.Toplevel(self.root)
+        self.sub_w = min(int(look.get("subtitle_width", 900)), int(sw * 0.8))
+        self.sub_canvas = self._floating(self.subs, self.sub_w, 80)
+        t = self.t
+        self.entry = tk.Entry(self.subs, bg=t["field"], fg=t["fg"], insertbackground=t["fg"],
+                              relief="flat", highlightthickness=0, bd=0, font=(t["font"], 15))
+        self.entry.bind("<Return>", self._typed)
+        self.entry.bind("<FocusIn>", self._focus_in)
+        self.entry.bind("<Escape>", lambda e: self._stop_typing())
+        self.placeholder = True
+        self._show_placeholder()
+        for w in (self.root, self.subs):
+            w.bind("<Escape>", lambda e: self.hide())
+            w.protocol("WM_DELETE_WINDOW", self.hide)
+        self.subs.withdraw()
+        self._animate()
+
+    def _floating(self, win, w, h):
+        """A borderless, see-through, always-on-top window."""
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        clear = self.t["panel"]
+        try:
+            win.attributes("-transparent", True)
+            clear = "systemTransparent"
+        except tk.TclError:
+            pass
+        win.configure(bg=clear)
+        canvas = tk.Canvas(win, width=w, height=h, bg=clear, highlightthickness=0)
+        canvas.pack()
+        return canvas
+
+    # -- clicking and dragging the atom -----------------------------------------
+
+    def _press(self, e):
+        self._drag_start(e)
+        self._pressed_at = (e.x_root, e.y_root)
+
+    def _release(self, e):
+        x0, y0 = self._pressed_at
+        if abs(e.x_root - x0) < 5 and abs(e.y_root - y0) < 5:  # a click, not a drag
+            self._stop_typing() if self.typing else self._start_typing()
+
+    def _start_typing(self):
+        self.typing = True
+        self._cancel_hide()
+        self._layout()
+        self.subs.focus_force()
+        self.entry.focus_set()
+
+    def _stop_typing(self):
+        self.typing = False
+        self._layout()
+        self.hide_later(3)
+
+    def _typed(self, event):
+        super()._typed(event)
+        self.typing = False
+        self._layout()
+
+    # -- subtitles ---------------------------------------------------------------
+
+    def _layout(self):
+        c, t, W, P = self.sub_canvas, self.t, self.sub_w, 18
+        c.delete("all")
+        heard = self.heard_text
+        if not heard and not self.answer_text and self.state == "listening":
+            heard = "Listening…"
+        y = P
+        if heard:
+            c.create_text(W / 2, y, text=heard, anchor="n", width=W - 2 * P, justify="center",
+                          fill=t["dim"], font=(t["font"], 14, "italic"), tags="text")
+            y = c.bbox("text")[3] + 6
+        if self.answer_text:
+            c.create_text(W / 2, y, text=self.answer_text, anchor="n", width=W - 2 * P, justify="center",
+                          fill=t["fg"], font=(t["font"], int(SETTINGS["look"].get("subtitle_size", 20))), tags="text")
+            y = c.bbox("text")[3] + 6
+        if self.typing:
+            c.create_window(P, y + 4, anchor="nw", window=self.entry, width=W - 2 * P, height=34)
+            y += 4 + 34 + 6
+        if y == P:  # nothing to show
+            self.subs.withdraw()
+            return
+        h = y + P - 6
+        box = c.bbox("text")
+        left, right = (P, W - P) if self.typing or not box else (box[0] - P, box[2] + P)
+        pill = _rounded_rect(c, left, 1, right, h - 1, 22, fill=t["panel"], outline=t["border"], width=1)
+        c.tag_lower(pill)
+        c.config(height=h)
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        self.subs.geometry(f"{W}x{h}+{(sw - W) // 2}+{sh - h - 90}")
+        self.subs.deiconify()
+        self.subs.lift()
+        self.subs.attributes("-topmost", True)
+        try:
+            self.subs.attributes("-alpha", self.t["alpha"])
+        except tk.TclError:
+            pass
+
+    # -- used by the rest of Osiris ----------------------------------------------
+
+    def show(self):
+        super().show()
+        self._layout()
+
+    def hide(self):
+        self._cancel_hide()
+        self.typing = False
+        self.heard_text = self.answer_text = ""
+        self.root.withdraw()
+        self.subs.withdraw()
+
+    def set_state(self, state):
+        self.state = state if state in STATE_LABELS else "idle"
+        self._layout()
+
+    def set_heard(self, text):
+        self.heard_text = f"“{text}”" if text else ""
+        self._layout()
+
+    def set_answer(self, text):
+        self.answer_text = text
+        self._layout()
+
+
 # ---------------------------------------------------------------------------
 # Listening
 # ---------------------------------------------------------------------------
 
 class Listener(threading.Thread):
-    """Listens to the microphone forever and sends what it hears to the window."""
+    """Listens to the microphone forever and sends events to the window.
+
+    Vosk (tiny) spots the wake word and where each sentence starts and ends.
+    The audio of your request is then handed to Whisper, which is much better
+    at understanding accents.
+    """
 
     SAMPLE_RATE = 16000
 
@@ -446,10 +628,8 @@ class Listener(threading.Thread):
         if not speaking.is_set():
             self.audio.put(bytes(indata))
 
-    @staticmethod
-    def _strip_name(text):
-        rest = find_wake_word(text)
-        return rest if rest else text
+    def _request(self, audio, vosk_text, had_name):
+        self.events.put(("heard", (bytes(audio), vosk_text, had_name)))
 
     def run(self):
         try:
@@ -466,14 +646,16 @@ class Listener(threading.Thread):
             return KaldiRecognizer(model, self.SAMPLE_RATE)
 
         rec = new_recognizer()
-        awake = False          # True after the wake word, while waiting for a request
+        sentence = bytearray()  # audio of the sentence being spoken right now
+        awake = False           # True after the wake word, while waiting for a request
         awake_since = 0.0
-        partial_woke = False   # the wake word showed up in a partial result
+        partial_woke = False    # the wake word showed up in a partial result
         was_speaking = False
         following = False      # listening for a follow-up question (no name needed)
+        min_speech = self.SAMPLE_RATE * 2 * 0.6  # 0.6 seconds of audio
 
         try:
-            stream = sd.RawInputStream(samplerate=self.SAMPLE_RATE, blocksize=8000,
+            stream = sd.RawInputStream(samplerate=self.SAMPLE_RATE, blocksize=4000,
                                        dtype="int16", channels=1, callback=self._callback)
         except Exception as e:
             self.events.put(("error", f"Couldn't open the microphone: {e}"))
@@ -494,43 +676,45 @@ class Listener(threading.Thread):
                 if was_speaking:
                     # Forget anything half-heard while Osiris was talking.
                     was_speaking = False
-                    rec = new_recognizer()
+                    rec, sentence = new_recognizer(), bytearray()
                     with self.audio.mutex:
                         self.audio.queue.clear()
                     continue
                 if follow_up.is_set():
                     follow_up.clear()
-                    rec = new_recognizer()
+                    rec, sentence = new_recognizer(), bytearray()
                     awake, following, awake_since = True, True, time.time()
                 if data is None and not awake:
                     continue
 
-                speech = SETTINGS["speech"]
-                limit = speech["follow_up_seconds"] if following else speech["listen_seconds"]
+                limit = SETTINGS["speech"]["follow_up_seconds"] if following else SETTINGS["speech"]["listen_seconds"]
                 if awake and time.time() - awake_since > limit:
-                    # Nobody said anything after the wake word.
+                    # Time's up: use whatever was said, if anything.
                     final = json.loads(rec.FinalResult()).get("text", "")
-                    rec = new_recognizer()
-                    awake = False
-                    if following and not final:
+                    if final or len(sentence) > min_speech * 2:
+                        self._request(sentence, final, False)
+                    elif following:
                         self.events.put(("followup_end", None))
                     else:
-                        self.events.put(("command", self._strip_name(final)))
-                    following = False
+                        self.events.put(("heard", (b"", "", False)))
+                    rec, sentence = new_recognizer(), bytearray()
+                    awake = following = False
                     continue
                 if data is None:
                     continue
 
+                sentence.extend(data)
                 if rec.AcceptWaveform(data):
+                    # A sentence just ended.
                     text = json.loads(rec.Result()).get("text", "")
-                    if not text:
-                        continue
+                    audio, sentence = sentence, bytearray()
                     if awake:
-                        awake = following = False
-                        rec = new_recognizer()
-                        self.events.put(("command", self._strip_name(text)))
+                        if text or len(audio) > min_speech:
+                            awake = following = False
+                            rec = new_recognizer()
+                            self._request(audio, text, False)
                         continue
-                    rest = find_wake_word(text)
+                    rest = find_wake_word(text) if text else None
                     if rest is None and partial_woke:
                         rest = ""  # the name was heard a moment ago; wait for the request
                     partial_woke = False
@@ -538,11 +722,13 @@ class Listener(threading.Thread):
                         self.events.put(("wake", None))
                         if rest:
                             # "Osiris, what time is it" said in one go.
-                            self.events.put(("command", rest))
+                            self._request(audio, rest, True)
                         else:
                             awake, awake_since = True, time.time()
                         rec = new_recognizer()
                 else:
+                    if not awake and len(sentence) > self.SAMPLE_RATE * 2 * 20:
+                        sentence = sentence[-self.SAMPLE_RATE * 2 * 10:]  # don't keep endless chatter
                     partial = json.loads(rec.PartialResult()).get("partial", "")
                     if not partial:
                         continue
@@ -552,14 +738,33 @@ class Listener(threading.Thread):
                     elif find_wake_word(partial) is not None:
                         partial_woke = True
                         self.events.put(("wake", None))
-                        self.events.put(("partial", find_wake_word(partial)))
 
 
 # ---------------------------------------------------------------------------
 # Putting it together
 # ---------------------------------------------------------------------------
 
-SWITCH_AI = re.compile(r"\b(switch|change|swap|use|go)\b.*\b(claude|ollama|olama|llama|local|online)\b")
+def wanted_ai(text):
+    """Notice "switch to Ollama" / "use Claude", however the speech recognizer spelled it.
+    Returns "claude", "ollama" or None."""
+    t = text.lower()
+    if not re.search(r"\b(switch|change|swap|use|go|move|turn|put)\b", t):
+        return None
+    words = re.sub(r"[^a-z ]", " ", t).split()
+    # Only look at what comes after the verb ("switch to or lama" -> "to or lama")
+    for i, w in enumerate(words):
+        if w in ("switch", "change", "swap", "use", "go", "move", "turn", "put"):
+            words = words[i + 1:]
+            break
+    joined = "".join(words)  # "or lama" -> "orlama", "o llama" -> "ollama"
+    if re.search(r"l+ama|lamma|olam|llam|yama|lana\b", joined) or {"local", "offline"} & set(words):
+        return "ollama"
+    if {"claude", "claud", "cloud", "clawed", "clod", "clause", "claws", "clyde", "clued", "online"} & set(words) \
+            or "claude" in joined:
+        return "claude"
+    return None
+
+
 
 
 class Osiris:
@@ -570,7 +775,9 @@ class Osiris:
                                temperature_unit=SETTINGS["weather"]["temperature_unit"] or None,
                                alert=lambda text: self.events.put(("alert", text)))
         skills.load_custom(SETTINGS.get("commands"), HERE / "my_skills")
-        self.window = Window(on_typed=lambda t: self.events.put(("command", t)))
+        layout = SubtitleWindow if SETTINGS["look"].get("layout", "subtitles") == "subtitles" else Window
+        self.window = layout(on_typed=lambda t: self.events.put(("command", t)))
+        self.ears = Transcriber(on_status=lambda s: self.events.put(("ears", s)))
         self.busy = False
         self.awake_shown = False
 
@@ -606,6 +813,27 @@ class Osiris:
         elif kind == "status":
             w.set_answer(value)
             w.show()
+        elif kind == "ears":
+            if value == "ready":
+                print("Whisper speech model ready.")
+            elif not self.busy:
+                w.show()
+                w.set_answer(value)
+                w.hide_later(10)
+        elif kind == "heard":
+            # The audio of a request: write it down with Whisper (if it's ready).
+            self.awake_shown = False
+            if self.busy:
+                return
+            audio, vosk_text, had_name = value
+            self.busy = True
+            w.show()
+            w.set_state("thinking")
+            threading.Thread(target=self._transcribe_then_respond, args=(audio, vosk_text, had_name),
+                             daemon=True).start()
+        elif kind == "transcribed":
+            w.set_heard(value)
+            w.set_answer("")
         elif kind == "error":
             w.set_state("idle")
             w.set_answer(value)
@@ -676,6 +904,24 @@ class Osiris:
         speak(text)
         self.events.put(("alert_done", None))
 
+    def _transcribe_then_respond(self, audio, vosk_text, had_name):
+        text = None
+        if self.ears.ready and audio:
+            try:
+                text = self.ears.transcribe(audio)
+            except Exception as e:
+                print("Whisper error:", e, file=sys.stderr)
+            if text and had_name:
+                text = strip_name(text)
+        if not text:
+            text = vosk_text  # fall back to the basic recognizer
+        if not text or not text.strip():
+            self.busy = False
+            self.events.put(("command", ""))
+            return
+        self.events.put(("transcribed", text))
+        self._respond(text)
+
     def _respond(self, text):
         low = text.lower()
         if re.search(r"\b(quit|exit|close|shut down|turn off) (yourself|" + re.escape(NAME.lower()) + r")\b|^(quit|exit)$", low):
@@ -684,9 +930,8 @@ class Osiris:
             self.events.put(("quit", None))
             return
         reply = None
-        m = SWITCH_AI.search(low)
-        if m:
-            target = "claude" if m.group(2) in ("claude", "online") else "ollama"
+        target = wanted_ai(low)
+        if target:
             self.brain.switch(target)
             reply = ("Switched to Claude." if target == "claude"
                      else f"Switched to Ollama. I'm using {SETTINGS['ai']['ollama_model']} on your Mac.")

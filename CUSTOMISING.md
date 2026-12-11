@@ -22,7 +22,10 @@ Every setting has a note above it explaining what it does. The main ones:
 | `wake_words` | What wakes it up. **If you rename it, change these too.** |
 | `personality` | How it talks. Try "You are a pirate. Speak like one." |
 | `[ai] provider` | `"claude"` (smartest, needs an API key) or `"ollama"` (free, runs on your Mac). |
+| `[speech] whisper_model` | How accurate speech recognition is: `"base.en"` (fast), `"small.en"` (default) or `"medium.en"` (best with strong accents). |
+| `[speech] hint` | Names or words Whisper should expect, like your friends' names. |
 | `[voice] name` / `rate` | Which voice it uses and how fast it talks. |
+| `[look] layout` | `"subtitles"` (just the floating atom, with words as subtitles at the bottom of the screen) or `"panel"` (the atom and the text together in one small window). |
 | `[look] theme` | `"atom"`, `"orb"`, `"light"` or `"gold"`. |
 | `[look.colours]` | Change any colour, such as the background or the atom's colour when listening. |
 | `[weather] location` | Your town, if the automatic one is wrong. |
@@ -113,6 +116,7 @@ All the code is yours to change. Here's what each file does:
 | File | What's in it |
 |---|---|
 | `osiris.py` | Listening for the wake word, the pop-up window and its animation, and speaking. |
+| `hearing.py` | Whisper, which writes down your requests accurately. |
 | `skills.py` | The built-in abilities: timers, volume, music, weather, news, web searches, and your commands. |
 | `brain.py` | Talking to Claude or Ollama. |
 | `config.py` | Reading `settings.toml`. |

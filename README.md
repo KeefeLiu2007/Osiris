@@ -1,7 +1,7 @@
 # Osiris
 
 Osiris is a little voice assistant for your Mac, a bit like Siri.
-Say **"Osiris"** and a glowing atom pops up in the top-right corner of your screen.
+Say **"Osiris"** and a glowing atom appears in the top-right corner of your screen. What you say and what Osiris answers appear as subtitles at the bottom of the screen.
 Then ask it something:
 
 | Kind | Try saying |
@@ -18,11 +18,11 @@ Then ask it something:
 
 You can say it all in one go ("Osiris, what time is it?") or say "Osiris", wait for the chime, and then ask.
 **Follow-ups:** after Osiris answers, it keeps listening for a few seconds (the atom turns pink), so you can just ask "what about tomorrow?" or "tell me more" without saying its name again. It remembers the conversation for 30 minutes.
-You can also type into the box at the bottom of the window. Drag the window to move it, and press Esc or click ✕ to hide it.
+To type instead of talking, **click the atom** and a typing box appears under the subtitles. Drag the atom to move it, and press Esc to hide it. (Prefer everything in one small window? Set `layout = "panel"` in `settings.toml`.)
 
 Timers and reminders are saved, so they still go off if Osiris restarts. Your Mac needs to be awake, with Osiris running, for them to ring.
 
-Listening happens **on your Mac**: your voice is never uploaded. Only the words of a question that Osiris can't answer itself are sent to Claude. Weather comes from Open-Meteo and news from Google News, both free with no sign-up.
+Listening happens **on your Mac**: your voice is never uploaded. A tiny recognizer listens for the wake word, and then **Whisper** (which copes well with accents) writes down your request. The first time, Whisper downloads its model (about 500 MB). Only the words of a question that Osiris can't answer itself are sent to Claude. Weather comes from Open-Meteo and news from Google News, both free with no sign-up.
 
 ---
 
@@ -116,6 +116,7 @@ Open Terminal, then type `cd `, drag the Osiris folder in, press Enter, and run 
 |---|---|
 | Osiris never hears me | Open **System Settings → Privacy & Security → Microphone** and turn on **Terminal**. Then quit Terminal fully (`Cmd + Q`) and start again. |
 | It hears me but doesn't wake up | Say "Osiris" clearly, then look at the grey text in the window to see what it heard. Add that word to `wake_words` in `settings.toml`. |
+| It mishears what I ask | Osiris uses Whisper, which is good with accents. For even better results, set `whisper_model = "medium.en"` in `settings.toml` (bigger download, a little slower). Add names or words it keeps getting wrong to `hint`. |
 | It wakes up by accident | Remove some of the sound-alike words from `wake_words` in `settings.toml`. |
 | "Ollama isn't running" | Open the Ollama app. It needs to be running in the background. |
 | Osiris won't start after I changed settings | It shows the mistake in its window. If you're stuck, delete `settings.toml` and a fresh one is made. |
