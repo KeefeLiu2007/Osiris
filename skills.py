@@ -620,10 +620,80 @@ def _basic_skill(t):
 SKILLS = [_reminder_skill, _mac_skill, _weather_skill, _news_skill, _basic_skill]
 
 
+# ---------------------------------------------------------------------------
+# Your own commands (from settings.toml) and add-ons (from the my_skills folder)
+# ---------------------------------------------------------------------------
+
+custom_commands = []
+addons = []
+addon_problems = []
+
+
+def _normalise(text):
+    return re.sub(r"[^\w\s']", " ", text.lower()).split()
+
+
+def load_custom(commands, addon_folder):
+    """Called once at start-up with the [[commands]] from settings.toml."""
+    import importlib.util
+    custom_commands.clear()
+    for c in commands or []:
+        phrases = [_normalise(p) for p in c.get("phrases", []) if p.strip()]
+        if phrases:
+            custom_commands.append((phrases, c))
+    addons.clear()
+    for path in sorted(Path(addon_folder).glob("*.py")):
+        if path.name.startswith("_"):
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location(f"my_skills.{path.stem}", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            if hasattr(module, "handle"):
+                addons.append(module)
+        except Exception as e:
+            addon_problems.append(f"The add-on {path.name} has a problem: {e}")
+
+
+def _contains(words, phrase):
+    n = len(phrase)
+    return any(words[i:i + n] == phrase for i in range(len(words) - n + 1))
+
+
+def _custom_skill(text):
+    words = _normalise(text)
+    for phrases, c in custom_commands:
+        if any(_contains(words, p) for p in phrases):
+            if c.get("app"):
+                run(["open", "-a", c["app"]])
+            if c.get("open"):
+                run(["open", c["open"]])
+            if c.get("run"):
+                subprocess.Popen(c["run"], shell=True)
+            return c.get("reply", "")
+    return None
+
+
+def _addon_skill(text):
+    for module in addons:
+        try:
+            reply = module.handle(text)
+        except Exception as e:
+            return f"The add-on {module.__name__.split('.')[-1]} ran into a problem: {e}"
+        if reply is not None:
+            return str(reply)
+    return None
+
+
 def handle(text):
-    """Return what Osiris should say ("" = do it quietly), or None if Claude should answer."""
-    t = re.sub(r"[?!.,]", "", text.lower()).strip()
+    """Return what Osiris should say ("" = do it quietly), or None if the AI should answer."""
     global _last_skill
+    for skill in (_custom_skill, _addon_skill):
+        reply = skill(text)
+        if reply is not None:
+            _last_skill = None
+            return reply
+    t = re.sub(r"[?!.,]", "", text.lower()).strip()
     for skill in SKILLS:
         reply = skill(t)
         if reply is not None:

@@ -1,0 +1,124 @@
+# =====================================================================
+#  OSIRIS SETTINGS
+#
+#  This file is yours to change. After saving it, restart Osiris
+#  (say "Osiris, quit", then start it again) to see your changes.
+#
+#  Lines starting with # are notes for you; Osiris ignores them.
+#  Text goes in "quotes", true/false and numbers don't.
+#  If you break something, delete settings.toml and Osiris makes a
+#  fresh copy from settings.example.toml next time it starts.
+# =====================================================================
+
+
+[assistant]
+# What your assistant is called. Shown in the window and used by the AI.
+name = "Osiris"
+
+# Words that wake it up. The speech recognizer sometimes spells the name
+# oddly, so sound-alikes are listed too. If you rename your assistant,
+# change these! Tip: say the name and look at the grey text in the window
+# to see how it was heard, then add that here.
+wake_words = [
+    "osiris", "o siris", "oh siris", "o'siris", "osirus", "o sirius",
+    "oh siri is", "o siri is", "a siris", "siris", "cyrus", "osiri",
+]
+
+# Its personality: instructions for the AI on how to behave.
+personality = """
+You are a friendly, upbeat voice assistant running on the user's Mac.
+Keep answers to one to three short, natural sentences.
+"""
+
+
+[ai]
+# Which AI answers general questions:
+#   "claude" - smartest. Needs a Claude API key (pay-as-you-go, fractions of a cent per question).
+#   "ollama" - free and private, runs on your own Mac. Install from https://ollama.com first.
+# You can also switch by voice: "Osiris, switch to Ollama" / "Osiris, switch to Claude".
+provider = "claude"
+
+claude_model = "claude-opus-5-5"
+
+# Any model from https://ollama.com/library. Download it first in Terminal: ollama pull gemma3:4b
+# gemma3:4b is a good all-rounder that runs well on most MacBooks.
+ollama_model = "gemma3:4b"
+ollama_url = "http://localhost:11434"
+
+
+[speech]
+listen_seconds = 8      # how long it waits for your request after you say its name
+follow_up_seconds = 6   # after answering, how long it listens for a follow-up (0 = off)
+
+
+[voice]
+# The voice it speaks with. Leave "" and Osiris picks the nicest English voice installed.
+# To see the voices you have, run this in Terminal:   say -v '?'
+# To get better ones: System Settings > Accessibility > Spoken Content >
+# System Voice > Manage Voices, and download a "Premium" or "Enhanced" voice.
+name = ""
+
+# Speaking speed in words per minute (about 175 is normal). 0 = the voice's own speed.
+rate = 0
+
+
+[look]
+# "atom", "orb", "light" or "gold"
+theme = "atom"
+
+# false brings back the normal title bar (try it if typing in the window doesn't work)
+frameless = true
+
+hide_after_seconds = 8   # how long the window stays after answering
+width = 400              # window width in pixels
+
+# Change any colour of the theme. Colours are written like "#ff4f8b".
+# Pick colours at https://htmlcolorcodes.com. Remove the # in front of a line to use it.
+[look.colours]
+# panel = "#14141f"      # window background
+# text = "#f4f4fa"
+# dim_text = "#8e8ea8"
+# idle = "#6c5ce7"       # atom colour while waiting
+# listening = "#ff4f8b"
+# thinking = "#ffb020"
+# speaking = "#3ec7ff"
+
+
+[weather]
+location = ""           # your town, e.g. "London". "" = worked out from your internet connection
+temperature_unit = ""   # "celsius" or "fahrenheit". "" = automatic
+
+
+[memory]
+forget_after_minutes = 30   # how long it remembers the conversation
+
+
+# =====================================================================
+#  YOUR OWN COMMANDS
+#
+#  Each [[commands]] block teaches Osiris something new. When you say
+#  any of the "phrases", it does what the block says:
+#     reply = "..."   says something
+#     open  = "..."   opens a website or a file
+#     app   = "..."   opens an app
+#     run   = "..."   runs a Terminal command (be careful!)
+#  Copy a block to add more.
+#
+#  For anything fancier, write a small Python add-on in the my_skills
+#  folder. See CUSTOMISING.md.
+# =====================================================================
+
+[[commands]]
+phrases = ["good morning", "morning osiris"]
+reply = "Good morning! I hope you have a brilliant day."
+
+[[commands]]
+phrases = ["open my email", "check my email"]
+open = "https://outlook.live.com"
+reply = "Opening your email."
+
+[[commands]]
+phrases = ["study mode", "focus mode"]
+app = "Notes"
+run = "osascript -e 'set volume output volume 15'"
+reply = "Study mode on. Volume down, notes open. You've got this!"
