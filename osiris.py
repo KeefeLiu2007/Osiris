@@ -28,9 +28,10 @@ import sys
 import threading
 import time
 import tkinter as tk
-import urllib.parse
 from datetime import datetime
 from pathlib import Path
+
+import skills
 
 # ---------------------------------------------------------------------------
 # Settings you can change
@@ -51,7 +52,10 @@ VOICE = None             # e.g. "Ava (Premium)" or "Daniel". None = the nicest E
 HIDE_AFTER_SECONDS = 8   # how long the window stays after Osiris answers
 LISTEN_SECONDS = 8       # how long Osiris waits for your request after you say its name
 CLAUDE_MODEL = "claude-opus-5-5"
-FORGET_AFTER_MINUTES = 5  # Osiris forgets the chat after this many quiet minutes
+FOLLOW_UP_SECONDS = 6    # after answering, Osiris listens this long for a follow-up (no "Osiris" needed). 0 = off
+FORGET_AFTER_MINUTES = 30  # Osiris forgets the conversation after this many quiet minutes
+LOCATION = None          # your town for weather and news, e.g. "London". None = worked out from your internet connection
+TEMPERATURE_UNIT = None  # "celsius" or "fahrenheit". None = fahrenheit in the US, celsius elsewhere
 
 SYSTEM_PROMPT = (
     "You are Osiris, a friendly voice assistant running on the user's MacBook. "
@@ -68,6 +72,8 @@ HERE = Path(__file__).resolve().parent
 # ---------------------------------------------------------------------------
 
 speaking = threading.Event()  # set while Osiris is talking, so it doesn't hear itself
+follow_up = threading.Event()  # set when Osiris should listen for a follow-up without its name
+_speech_lock = threading.Lock()
 
 
 def pick_voice():
@@ -98,6 +104,11 @@ _voice = None
 
 def speak(text):
     """Say text out loud with the Mac's built-in voice (blocks until done)."""
+    with _speech_lock:
+        _speak(text)
+
+
+def _speak(text):
     speaking.set()
     try:
         global _voice
@@ -112,8 +123,8 @@ def speak(text):
         speaking.clear()
 
 
-def chime():
-    subprocess.Popen(["afplay", "/System/Library/Sounds/Tink.aiff"])
+def chime(sound="Tink"):
+    subprocess.Popen(["afplay", f"/System/Library/Sounds/{sound}.aiff"])
 
 
 # ---------------------------------------------------------------------------
@@ -144,18 +155,32 @@ class Brain:
             import anthropic
             self.client = anthropic.Anthropic(api_key=key)
 
+    def _maybe_forget(self):
+        """Start a fresh conversation after a quiet spell, or when it gets very long."""
+        if time.time() - self.last_used > FORGET_AFTER_MINUTES * 60 or len(self.messages) > 60:
+            self.messages = []
+        self.last_used = time.time()
+
+    def remember(self, text, reply):
+        """Note things Osiris did by itself, so follow-up questions to Claude make sense."""
+        if not self.client or not reply:
+            return
+        self._maybe_forget()
+        if self.messages and self.messages[-1]["role"] == "user":
+            return
+        self.messages.append({"role": "user", "content": text})
+        self.messages.append({"role": "assistant", "content": reply})
+
     def ask(self, text):
         if not self.client:
             return ("I can only do simple things right now, like telling the time "
                     "or opening apps. Add a Claude API key to make me smarter.")
         import anthropic
 
-        # Start a fresh conversation after a quiet spell, or when it gets long.
-        if time.time() - self.last_used > FORGET_AFTER_MINUTES * 60 or len(self.messages) > 40:
-            self.messages = []
-        self.last_used = time.time()
-
-        self.messages.append({"role": "user", "content": text})
+        self._maybe_forget()
+        # Tell Claude the time with each question (the system prompt stays the same).
+        stamp = datetime.now().strftime("%A %-d %B %Y, %-I:%M %p")
+        self.messages.append({"role": "user", "content": f"[{stamp}] {text}"})
         try:
             response = self.client.beta.messages.create(
                 model=CLAUDE_MODEL,
@@ -192,47 +217,8 @@ class Brain:
 
 
 # ---------------------------------------------------------------------------
-# Built-in commands (no internet or AI needed)
+# Wake word
 # ---------------------------------------------------------------------------
-
-def handle_builtin(text):
-    """Return (reply, action) for things Osiris can do itself, or None."""
-    t = text.lower().strip()
-
-    if re.fullmatch(r"(oh )?(never mind|nevermind|cancel|nothing|go away|goodbye|bye|stop)", t):
-        return "Okay.", None
-
-    if re.search(r"\bwhat('s| is)? (the )?time\b|\bwhat time is it\b", t):
-        return datetime.now().strftime("It's %-I:%M %p."), None
-
-    if re.search(r"\b(what('s| is)? (the |today's )?date|what day is (it|today))\b", t):
-        return datetime.now().strftime("Today is %A, %B %-d."), None
-
-    m = re.match(r"^(?:please )?(?:open|launch|start)\s+(?:up\s+)?(?:the\s+)?(.+?)(?:\s+app)?$", t)
-    if m:
-        app = m.group(1).strip()
-        result = subprocess.run(["open", "-a", app], capture_output=True)
-        if result.returncode == 0:
-            return f"Opening {app}.", None
-        return f"I couldn't find an app called {app}.", None
-
-    m = re.match(r"^(?:search|google|look up)(?: the web)?(?: for)?\s+(.+)$", t)
-    if m:
-        query = m.group(1)
-        subprocess.run(["open", "https://www.google.com/search?q=" + urllib.parse.quote(query)])
-        return f"Here's what I found for {query}.", None
-
-    m = re.match(r"^(?:play)\s+(.+?)(?: on youtube)?$", t)
-    if m:
-        query = m.group(1)
-        subprocess.run(["open", "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)])
-        return f"Searching YouTube for {query}.", None
-
-    if re.search(r"\b(who|what) are you\b|\byour name\b", t):
-        return "I'm Osiris, your Mac's voice assistant.", None
-
-    return None
-
 
 def find_wake_word(text):
     """If the text contains the wake word, return the words after it. Else None."""
@@ -582,6 +568,11 @@ class Listener(threading.Thread):
         if not speaking.is_set():
             self.audio.put(bytes(indata))
 
+    @staticmethod
+    def _strip_name(text):
+        rest = find_wake_word(text)
+        return rest if rest else text
+
     def run(self):
         try:
             import sounddevice as sd
@@ -601,6 +592,7 @@ class Listener(threading.Thread):
         awake_since = 0.0
         partial_woke = False   # the wake word showed up in a partial result
         was_speaking = False
+        following = False      # listening for a follow-up question (no name needed)
 
         try:
             stream = sd.RawInputStream(samplerate=self.SAMPLE_RATE, blocksize=8000,
@@ -628,15 +620,24 @@ class Listener(threading.Thread):
                     with self.audio.mutex:
                         self.audio.queue.clear()
                     continue
+                if follow_up.is_set():
+                    follow_up.clear()
+                    rec = new_recognizer()
+                    awake, following, awake_since = True, True, time.time()
                 if data is None and not awake:
                     continue
 
-                if awake and time.time() - awake_since > LISTEN_SECONDS:
+                limit = FOLLOW_UP_SECONDS if following else LISTEN_SECONDS
+                if awake and time.time() - awake_since > limit:
                     # Nobody said anything after the wake word.
                     final = json.loads(rec.FinalResult()).get("text", "")
                     rec = new_recognizer()
                     awake = False
-                    self.events.put(("command", final))
+                    if following and not final:
+                        self.events.put(("followup_end", None))
+                    else:
+                        self.events.put(("command", self._strip_name(final)))
+                    following = False
                     continue
                 if data is None:
                     continue
@@ -647,8 +648,9 @@ class Listener(threading.Thread):
                         continue
                     if awake:
                         awake = False
+                        following = False
                         rec = new_recognizer()
-                        self.events.put(("command", text))
+                        self.events.put(("command", self._strip_name(text)))
                         continue
                     rest = find_wake_word(text)
                     if rest is None and partial_woke:
@@ -684,6 +686,8 @@ class Osiris:
     def __init__(self):
         self.events = queue.Queue()
         self.brain = Brain()
+        skills.SETTINGS.update(location=LOCATION, temperature_unit=TEMPERATURE_UNIT,
+                               alert=lambda text: self.events.put(("alert", text)))
         self.window = Window(on_typed=lambda t: self.events.put(("command", t)))
         self.busy = False
         self.awake_shown = False
@@ -750,22 +754,88 @@ class Osiris:
             threading.Thread(target=self._respond, args=(value,), daemon=True).start()
         elif kind == "answer":
             w.set_state("speaking")
-            w.set_answer(value)
+            w.set_answer(value or "Done.")
         elif kind == "done":
             self.busy = False
+            if value and FOLLOW_UP_SECONDS > 0:
+                # Keep listening a few seconds for a follow-up question.
+                w.set_state("listening")
+                self.awake_shown = True
+                follow_up.set()
+            else:
+                w.set_state("idle")
+                w.hide_later(HIDE_AFTER_SECONDS if value else 2)
+        elif kind == "followup_end":
+            self.awake_shown = False
             w.set_state("idle")
-            w.hide_later()
+            w.hide_later(3)
+        elif kind == "alert":
+            # A timer or reminder went off.
+            chime("Glass")
+            w.show()
+            w.set_heard("")
+            w.set_state("speaking")
+            w.set_answer("⏰ " + value)
+            threading.Thread(target=self._announce, args=(value,), daemon=True).start()
+        elif kind == "alert_done":
+            if not self.busy:
+                w.set_state("idle")
+                w.hide_later(15)
+        elif kind == "quit":
+            w.root.destroy()
+
+    def _announce(self, text):
+        time.sleep(0.8)
+        speak(text)
+        self.events.put(("alert_done", None))
 
     def _respond(self, text):
-        builtin = handle_builtin(text)
-        reply = builtin[0] if builtin else self.brain.ask(text)
+        if re.search(r"\b(quit|exit|close|shut down|turn off) (osiris|yourself)\b|^(quit|exit)$", text.lower()):
+            self.events.put(("answer", "Goodbye!"))
+            speak("Goodbye!")
+            self.events.put(("quit", None))
+            return
+        try:
+            reply = skills.handle(text)
+        except Exception as e:  # a skill broke: tell the user rather than freeze
+            print("Skill error:", e, file=sys.stderr)
+            reply = "Sorry, something went wrong doing that."
+        if reply is None:
+            reply = self.brain.ask(text)
+        else:
+            self.brain.remember(text, reply)
         self.events.put(("answer", reply))
-        speak(reply)
-        self.events.put(("done", None))
+        if reply:
+            speak(reply)
+        self.events.put(("done", reply))
+
+
+def only_one_osiris():
+    """Stop here if Osiris is already running (for example, started at login)."""
+    import fcntl
+    global _lock_file
+    _lock_file = open(Path.home() / ".osiris.lock", "w")
+    try:
+        fcntl.flock(_lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("Osiris is already running. Say \"Osiris\" to use it, or say \"Osiris, quit\" to stop it.")
+        sys.exit(0)
+
+
+def hide_dock_icon():
+    """Keep Osiris out of the Dock, like Siri."""
+    try:
+        from AppKit import NSApplication
+        NSApplication.sharedApplication().setActivationPolicy_(1)  # 1 = accessory app
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
+    only_one_osiris()
     try:
-        Osiris().start()
+        app = Osiris()
+        hide_dock_icon()
+        app.start()
     except KeyboardInterrupt:
         print("\nBye!")
