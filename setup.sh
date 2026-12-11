@@ -9,7 +9,7 @@ PY=""
 # The python.org installer is preferred (newest first); conda/Homebrew Python is only a fallback.
 for candidate in $(ls -d /Library/Frameworks/Python.framework/Versions/3.1*/bin/python3 2>/dev/null | sort -t. -k2 -n -r) python3; do
   if command -v "$candidate" >/dev/null 2>&1 && \
-     "$candidate" -c 'import sys, tkinter; assert sys.version_info >= (3, 10); assert tkinter.TkVersion >= 8.6' >/dev/null 2>&1; then
+     "$candidate" -c 'import sys, tkinter; assert sys.version_info >= (3, 11); assert tkinter.TkVersion >= 8.6' >/dev/null 2>&1; then
     PY="$candidate"
     break
   fi
@@ -17,6 +17,7 @@ done
 if [ -z "$PY" ]; then
   echo
   echo "I couldn't find a suitable Python."
+  echo "(Osiris needs Python 3.11 or newer.)"
   echo "Please install the latest Python from https://www.python.org/downloads/macos/"
   echo "(click the big yellow Download button, open the file, and click through the installer),"
   echo "then run:  bash setup.sh  again."
@@ -47,3 +48,4 @@ fi
 echo
 echo "All done! Start Osiris with:  bash start.sh"
 echo "Or, to have Osiris start by itself every time you log in:  bash autostart.sh on"
+echo "To make Osiris your own (name, look, AI, your own commands), see CUSTOMISING.md"

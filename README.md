@@ -45,7 +45,7 @@ This is what lets Osiris answer general questions. It's pay-as-you-go (a short q
 3. Go to **API Keys**, click **Create Key**, give it any name (like "Osiris"), and **copy** the key. It starts with `sk-ant-`.
 4. Keep it secret, like a password. You'll paste it in Step 4.
 
-(You can skip this step. Osiris will still tell the time, open apps and search the web.)
+(You can skip this step and use the free **Ollama** instead. See "Claude or Ollama?" below. Without either, Osiris still does all its built-in things, like timers, weather and music.)
 
 ### Step 3: Download Osiris
 
@@ -115,27 +115,30 @@ Open Terminal, then type `cd `, drag the Osiris folder in, press Enter, and run 
 | Problem | Fix |
 |---|---|
 | Osiris never hears me | Open **System Settings → Privacy & Security → Microphone** and turn on **Terminal**. Then quit Terminal fully (`Cmd + Q`) and start again. |
-| It hears me but doesn't wake up | Say "Osiris" clearly, then look at the grey text in the window to see what it heard. Add that word to `WAKE_WORDS` near the top of `osiris.py`. |
-| It wakes up by accident | Remove some of the sound-alike words from `WAKE_WORDS` in `osiris.py`. |
+| It hears me but doesn't wake up | Say "Osiris" clearly, then look at the grey text in the window to see what it heard. Add that word to `wake_words` in `settings.toml`. |
+| It wakes up by accident | Remove some of the sound-alike words from `wake_words` in `settings.toml`. |
+| "Ollama isn't running" | Open the Ollama app. It needs to be running in the background. |
+| Osiris won't start after I changed settings | It shows the mistake in its window. If you're stuck, delete `settings.toml` and a fresh one is made. |
 | Brightness or "lock the screen" doesn't work | Osiris presses the keys for you, which needs permission. Open **System Settings → Privacy & Security → Accessibility** and turn on **Osiris** (or **Terminal** if you start it from Terminal). |
 | Music control doesn't work | The first time, macOS asks whether Osiris can control Spotify or Music. Click **OK**. If you missed it: **System Settings → Privacy & Security → Automation**. |
-| Weather is for the wrong town | Set `LOCATION = "Your Town"` near the top of `osiris.py`. |
+| Weather is for the wrong town | Set `location = "Your Town"` under `[weather]` in `settings.toml`. |
 | The autostarted Osiris doesn't hear me | Open **System Settings → Privacy & Security → Microphone** and turn on **Osiris**. If something else is wrong, the log is at `~/Library/Logs/Osiris.log`. |
 | "Osiris is already running" | It's already on, maybe from autostart. Just say "Osiris". |
 | "couldn't find a suitable Python" | Do Step 1 again, then run `bash setup.sh` again. |
 | "My Claude API key doesn't seem to work" | Delete the hidden `.env` file in the Osiris folder (or run `rm .env` in Terminal from the Osiris folder), then run `bash setup.sh` again and paste a fresh key. |
 | "out of credit" | Add credit at <https://console.anthropic.com> under Billing. |
 
-## Changing how Osiris behaves
+## Making Osiris your own
 
-Open `osiris.py` in any text editor (TextEdit works). The settings are near the top:
+Everything you'd want to change is in **`settings.toml`** in the Osiris folder: its name, wake word, personality, look and colours, voice, which AI it uses, and your own voice commands. No coding is needed.
+For new abilities, you can write small Python add-ons in the `my_skills` folder.
 
-- `THEME`: the look of the window. `"atom"` (glowing atom with orbiting electrons, the default), `"orb"` (plain glowing orb), `"light"` (clean white) or `"gold"` (black and gold with an Egyptian eye).
-- `VOICE`: the voice it talks with. Leave it as `None` and Osiris picks the nicest English voice on your Mac. For a much more natural voice, open **System Settings → Accessibility → Spoken Content → System Voice → Manage Voices…**, download a voice marked **Premium** or **Enhanced** (for example "Ava (Premium)"), and restart Osiris.
-- `LOCATION` / `TEMPERATURE_UNIT`: your town and °C or °F for the weather. By default these are worked out from your internet connection.
-- `FOLLOW_UP_SECONDS`: how long Osiris listens for a follow-up after answering. Set it to `0` to turn this off.
-- `FORGET_AFTER_MINUTES`: how long Osiris remembers the conversation.
-- `FRAMELESS`: set to `False` if you can't type into the window. That brings back the normal title bar.
-- `HIDE_AFTER_SECONDS`: how long the window stays after answering.
-- `WAKE_WORDS`: what wakes it up.
-- `SYSTEM_PROMPT`: Osiris's personality.
+**See [CUSTOMISING.md](CUSTOMISING.md) for a step-by-step guide.**
+
+### Claude or Ollama?
+
+Osiris can answer general questions with either:
+- **Claude**: the smartest option. It needs an API key (Step 2) and costs fractions of a cent per question.
+- **Ollama**: free and private, running on your own Mac. Install it from [ollama.com](https://ollama.com), then run `ollama pull gemma3:4b` in Terminal.
+
+Switch any time by saying **"Osiris, switch to Ollama"** or **"Osiris, switch to Claude"**, or set `provider` in `settings.toml`.

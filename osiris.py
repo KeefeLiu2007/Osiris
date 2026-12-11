@@ -1,26 +1,19 @@
 """
-Osiris - a little voice assistant for your Mac.
+Osiris - a voice assistant for your Mac.
 
-Say "Osiris" and a small window pops up in the corner of your screen.
-Then ask something, like:
-    "What time is it?"
-    "Open Safari"
-    "Search for chocolate cake recipes"
-    "Why is the sky blue?"   (answered by Claude, if you added an API key)
-
+Say its name and a small window pops up in the corner of your screen.
+Then ask something, like "What time is it?" or "Set a timer for 5 minutes".
 You can also type into the box in the window instead of talking.
 
-How it works, in short:
-  * Your microphone is listened to by Vosk, a free speech recognizer that runs
-    entirely on your Mac (no audio is sent to the internet).
-  * When it hears "Osiris", the window appears and Osiris waits for your request.
-  * Simple things (time, date, opening apps, web searches) are handled right here.
-  * Anything else is sent as text to Claude, and the answer is spoken with the
-    Mac's built-in "say" voice.
+How it fits together (each part is its own file):
+  settings.example.toml / settings.toml   everything you can change, no coding needed
+  skills.py       things Osiris does itself: timers, volume, weather, your own commands...
+  my_skills/      your own add-ons, written in Python (see CUSTOMISING.md)
+  brain.py        the AI for everything else: Claude or Ollama
+  osiris.py       this file: listening, the window, the voice, and gluing it all together
 """
 
 import json
-import os
 import queue
 import re
 import subprocess
@@ -28,58 +21,30 @@ import sys
 import threading
 import time
 import tkinter as tk
-from datetime import datetime
 from pathlib import Path
 
+import config
 import skills
+from brain import Brain
+from config import HERE, SETTINGS
 
-# ---------------------------------------------------------------------------
-# Settings you can change
-# ---------------------------------------------------------------------------
-
-# Words that wake Osiris up. The speech recognizer doesn't always spell
-# "Osiris" right, so a few sound-alikes are included. If Osiris wakes up by
-# accident too often, remove some. If it doesn't hear you, add what the window
-# shows when you say its name.
-WAKE_WORDS = [
-    "osiris", "o siris", "oh siris", "o'siris", "osirus", "o sirius",
-    "oh siri is", "o siri is", "a siris", "siris", "cyrus", "osiri",
-]
-
-THEME = "atom"           # how the window looks: "atom", "orb", "light" or "gold"
-FRAMELESS = True         # False puts back the normal title bar (try it if typing in the window doesn't work)
-VOICE = None             # e.g. "Ava (Premium)" or "Daniel". None = the nicest English voice on your Mac.
-HIDE_AFTER_SECONDS = 8   # how long the window stays after Osiris answers
-LISTEN_SECONDS = 8       # how long Osiris waits for your request after you say its name
-CLAUDE_MODEL = "claude-opus-5-5"
-FOLLOW_UP_SECONDS = 6    # after answering, Osiris listens this long for a follow-up (no "Osiris" needed). 0 = off
-FORGET_AFTER_MINUTES = 30  # Osiris forgets the conversation after this many quiet minutes
-LOCATION = None          # your town for weather and news, e.g. "London". None = worked out from your internet connection
-TEMPERATURE_UNIT = None  # "celsius" or "fahrenheit". None = fahrenheit in the US, celsius elsewhere
-
-SYSTEM_PROMPT = (
-    "You are Osiris, a friendly voice assistant running on the user's MacBook. "
-    "Your replies are read aloud by a text-to-speech voice, so answer in one to "
-    "three short, natural sentences. Never use markdown, bullet points, emoji, "
-    "code blocks or URLs. Your input comes from speech recognition, so if a "
-    "word looks wrong, guess what was meant from context."
-)
-
-HERE = Path(__file__).resolve().parent
+NAME = SETTINGS["assistant"]["name"]
 
 # ---------------------------------------------------------------------------
 # Talking
 # ---------------------------------------------------------------------------
 
-speaking = threading.Event()  # set while Osiris is talking, so it doesn't hear itself
+speaking = threading.Event()   # set while Osiris is talking, so it doesn't hear itself
 follow_up = threading.Event()  # set when Osiris should listen for a follow-up without its name
 _speech_lock = threading.Lock()
+
+_voice = None
 
 
 def pick_voice():
     """Choose the best-sounding English voice installed on this Mac."""
-    if VOICE:
-        return VOICE
+    if SETTINGS["voice"].get("name"):
+        return SETTINGS["voice"]["name"]
     try:
         out = subprocess.run(["say", "-v", "?"], capture_output=True, text=True).stdout
     except OSError:
@@ -99,138 +64,41 @@ def pick_voice():
     return None
 
 
-_voice = None
-
-
 def speak(text):
     """Say text out loud with the Mac's built-in voice (blocks until done)."""
+    global _voice
     with _speech_lock:
-        _speak(text)
-
-
-def _speak(text):
-    speaking.set()
-    try:
-        global _voice
-        if _voice is None:
-            _voice = pick_voice() or ""
-        cmd = ["say"]
-        if _voice:
-            cmd += ["-v", _voice]
-        subprocess.run(cmd + [text], check=False)
-    finally:
-        time.sleep(0.3)
-        speaking.clear()
-
-
-def chime(sound="Tink"):
-    subprocess.Popen(["afplay", f"/System/Library/Sounds/{sound}.aiff"])
-
-
-# ---------------------------------------------------------------------------
-# Claude
-# ---------------------------------------------------------------------------
-
-def load_api_key():
-    """Read the Anthropic API key from the environment or the .env file."""
-    if os.environ.get("ANTHROPIC_API_KEY"):
-        return os.environ["ANTHROPIC_API_KEY"].strip()
-    env_file = HERE / ".env"
-    if env_file.exists():
-        for line in env_file.read_text().splitlines():
-            if line.startswith("ANTHROPIC_API_KEY="):
-                return line.split("=", 1)[1].strip().strip('"').strip("'")
-    return None
-
-
-class Brain:
-    """Keeps a short conversation going with Claude."""
-
-    def __init__(self):
-        self.client = None
-        self.messages = []
-        self.last_used = 0.0
-        key = load_api_key()
-        if key:
-            import anthropic
-            self.client = anthropic.Anthropic(api_key=key)
-
-    def _maybe_forget(self):
-        """Start a fresh conversation after a quiet spell, or when it gets very long."""
-        if time.time() - self.last_used > FORGET_AFTER_MINUTES * 60 or len(self.messages) > 60:
-            self.messages = []
-        self.last_used = time.time()
-
-    def remember(self, text, reply):
-        """Note things Osiris did by itself, so follow-up questions to Claude make sense."""
-        if not self.client or not reply:
-            return
-        self._maybe_forget()
-        if self.messages and self.messages[-1]["role"] == "user":
-            return
-        self.messages.append({"role": "user", "content": text})
-        self.messages.append({"role": "assistant", "content": reply})
-
-    def ask(self, text):
-        if not self.client:
-            return ("I can only do simple things right now, like telling the time "
-                    "or opening apps. Add a Claude API key to make me smarter.")
-        import anthropic
-
-        self._maybe_forget()
-        # Tell Claude the time with each question (the system prompt stays the same).
-        stamp = datetime.now().strftime("%A %-d %B %Y, %-I:%M %p")
-        self.messages.append({"role": "user", "content": f"[{stamp}] {text}"})
+        speaking.set()
         try:
-            response = self.client.beta.messages.create(
-                model=CLAUDE_MODEL,
-                max_tokens=2000,
-                system=SYSTEM_PROMPT,
-                messages=self.messages,
-                output_config={"effort": "low"},
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
-            )
-        except anthropic.AuthenticationError:
-            self.messages.pop()
-            return "My Claude API key doesn't seem to work. Please check the key in the dot env file."
-        except anthropic.RateLimitError:
-            self.messages.pop()
-            return "Claude is busy right now. Please try again in a moment."
-        except anthropic.APIStatusError as e:
-            self.messages.pop()
-            if "credit" in str(e).lower() or "billing" in str(e).lower():
-                return "Your Claude account is out of credit. You can add some at console dot anthropic dot com."
-            return "Claude had a problem answering that. Please try again."
-        except anthropic.APIConnectionError:
-            self.messages.pop()
-            return "I can't reach the internet right now."
+            if _voice is None:
+                _voice = pick_voice() or ""
+            cmd = ["say"]
+            if _voice:
+                cmd += ["-v", _voice]
+            if SETTINGS["voice"].get("rate"):
+                cmd += ["-r", str(SETTINGS["voice"]["rate"])]
+            subprocess.run(cmd + [text], check=False)
+        finally:
+            time.sleep(0.3)
+            speaking.clear()
 
-        if response.stop_reason == "refusal":
-            self.messages = []
-            return "Sorry, I can't help with that one."
-
-        # Keep the full reply in the history so the conversation can continue.
-        self.messages.append({"role": "assistant", "content": response.content})
-        answer = " ".join(b.text for b in response.content if b.type == "text").strip()
-        return answer or "Hmm, I don't have an answer for that."
-
-
-# ---------------------------------------------------------------------------
-# Wake word
-# ---------------------------------------------------------------------------
 
 def find_wake_word(text):
     """If the text contains the wake word, return the words after it. Else None."""
     t = " " + text.lower() + " "
     best = None
-    for w in WAKE_WORDS:
+    for w in SETTINGS["assistant"]["wake_words"] + [NAME]:
+        w = w.lower()
         i = t.find(" " + w + " ")
         if i != -1 and (best is None or i < best[0]):
             best = (i, i + len(w) + 2)
     if best is None:
         return None
     return t[best[1]:].strip()
+
+
+def chime(sound="Tink"):
+    subprocess.Popen(["afplay", f"/System/Library/Sounds/{sound}.aiff"])
 
 
 # ---------------------------------------------------------------------------
@@ -291,7 +159,17 @@ class Window:
     EMBLEM = 46  # size of the animated orb / dot / eye (the atom is drawn bigger)
 
     def __init__(self, on_typed):
-        self.t = THEMES.get(THEME, THEMES["atom"])
+        look = SETTINGS["look"]
+        self.t = dict(THEMES.get(look["theme"], THEMES["atom"]))
+        self.t["states"] = dict(self.t["states"])
+        # Colours you changed in settings.toml
+        names = {"panel": "panel", "text": "fg", "dim_text": "dim", "field": "field", "border": "border"}
+        for key, value in (look.get("colours") or {}).items():
+            if key in names:
+                self.t[names[key]] = value
+            elif key in self.t["states"]:
+                self.t["states"][key] = value
+        self.WIDTH = int(look.get("width", 400))
         if self.t["emblem"] == "atom":
             self.EMBLEM = 72
         self.on_typed = on_typed
@@ -301,13 +179,13 @@ class Window:
         self.phase = 0.0
 
         self.root = tk.Tk()
-        self.root.title("Osiris")
+        self.root.title(NAME)
         self.root.attributes("-topmost", True)
         self.root.resizable(False, False)
 
         # See-through window with rounded corners (macOS only; elsewhere it's square).
         clear = self.t["panel"]
-        if FRAMELESS:
+        if SETTINGS["look"]["frameless"]:
             self.root.overrideredirect(True)
         try:
             self.root.attributes("-transparent", True)
@@ -330,7 +208,7 @@ class Window:
         self.ex, self.ey = P + self.EMBLEM / 2, P + self.EMBLEM / 2
 
         tx = P + self.EMBLEM + 14
-        c.create_text(tx, P + self.EMBLEM / 2 - 20, text="Osiris", anchor="nw", fill=t["fg"], font=t["title_font"])
+        c.create_text(tx, P + self.EMBLEM / 2 - 20, text=NAME, anchor="nw", fill=t["fg"], font=t["title_font"])
         self.status = c.create_text(tx, P + self.EMBLEM / 2 + 12, text="", anchor="nw", fill=t["dim"], font=(t["font"], 12))
         self.close_btn = c.create_text(self.WIDTH - P, P, text="✕", anchor="ne", fill=t["dim"], font=(t["font"], 13))
         c.tag_bind(self.close_btn, "<Button-1>", lambda e: self.hide())
@@ -366,7 +244,7 @@ class Window:
 
     def _show_placeholder(self):
         self.entry.delete(0, "end")
-        self.entry.insert(0, "Type to Osiris…")
+        self.entry.insert(0, f"Type to {NAME}…")
         self.entry.config(fg=self.t["dim"])
         self.placeholder = True
 
@@ -535,7 +413,7 @@ class Window:
 
     def hide_later(self, seconds=None):
         self._cancel_hide()
-        self.hide_job = self.root.after(int((seconds or HIDE_AFTER_SECONDS) * 1000), self.hide)
+        self.hide_job = self.root.after(int((seconds or SETTINGS["look"]["hide_after_seconds"]) * 1000), self.hide)
 
     def set_state(self, state):
         self.state = state if state in STATE_LABELS else "idle"
@@ -555,7 +433,7 @@ class Window:
 # ---------------------------------------------------------------------------
 
 class Listener(threading.Thread):
-    """Listens to the microphone forever and sends events to the window."""
+    """Listens to the microphone forever and sends what it hears to the window."""
 
     SAMPLE_RATE = 16000
 
@@ -601,7 +479,7 @@ class Listener(threading.Thread):
             self.events.put(("error", f"Couldn't open the microphone: {e}"))
             return
 
-        print("Osiris is listening. Say \"Osiris\" to wake it up. (Press Ctrl+C here to quit.)")
+        print(f"{NAME} is listening. Say \"{NAME}\" to wake it up. (Press Ctrl+C here to quit.)")
         with stream:
             self.events.put(("ready", None))
             while True:
@@ -627,7 +505,8 @@ class Listener(threading.Thread):
                 if data is None and not awake:
                     continue
 
-                limit = FOLLOW_UP_SECONDS if following else LISTEN_SECONDS
+                speech = SETTINGS["speech"]
+                limit = speech["follow_up_seconds"] if following else speech["listen_seconds"]
                 if awake and time.time() - awake_since > limit:
                     # Nobody said anything after the wake word.
                     final = json.loads(rec.FinalResult()).get("text", "")
@@ -647,8 +526,7 @@ class Listener(threading.Thread):
                     if not text:
                         continue
                     if awake:
-                        awake = False
-                        following = False
+                        awake = following = False
                         rec = new_recognizer()
                         self.events.put(("command", self._strip_name(text)))
                         continue
@@ -657,12 +535,11 @@ class Listener(threading.Thread):
                         rest = ""  # the name was heard a moment ago; wait for the request
                     partial_woke = False
                     if rest is not None:
+                        self.events.put(("wake", None))
                         if rest:
                             # "Osiris, what time is it" said in one go.
-                            self.events.put(("wake", None))
                             self.events.put(("command", rest))
                         else:
-                            self.events.put(("wake", None))
                             awake, awake_since = True, time.time()
                         rec = new_recognizer()
                 else:
@@ -682,26 +559,34 @@ class Listener(threading.Thread):
 # Putting it together
 # ---------------------------------------------------------------------------
 
+SWITCH_AI = re.compile(r"\b(switch|change|swap|use|go)\b.*\b(claude|ollama|olama|llama|local|online)\b")
+
+
 class Osiris:
     def __init__(self):
         self.events = queue.Queue()
         self.brain = Brain()
-        skills.SETTINGS.update(location=LOCATION, temperature_unit=TEMPERATURE_UNIT,
+        skills.SETTINGS.update(location=SETTINGS["weather"]["location"] or None,
+                               temperature_unit=SETTINGS["weather"]["temperature_unit"] or None,
                                alert=lambda text: self.events.put(("alert", text)))
+        skills.load_custom(SETTINGS.get("commands"), HERE / "my_skills")
         self.window = Window(on_typed=lambda t: self.events.put(("command", t)))
         self.busy = False
         self.awake_shown = False
 
     def start(self):
         Listener(self.events).start()
-        self.window.set_state("idle")
-        self.window.set_heard("")
-        if self.brain.client:
-            self.window.set_answer("Starting up…")
-        else:
-            self.window.set_answer("Starting up… (No Claude API key found, so I'll only do simple things.)")
-        self.window.root.after(100, self._poll)
-        self.window.root.mainloop()
+        w = self.window
+        w.set_state("idle")
+        w.set_heard("")
+        notes = config.problems + skills.addon_problems
+        if not self.brain.ready:
+            notes.append("No Claude API key found, so I'll only do built-in things. "
+                         "(Or set provider = \"ollama\" in settings.toml.)")
+        w.set_answer("Starting up…" + ("\n" + "\n".join(notes) if notes else ""))
+        w.show()
+        w.root.after(100, self._poll)
+        w.root.mainloop()
 
     def _poll(self):
         try:
@@ -715,8 +600,9 @@ class Osiris:
     def _handle(self, kind, value):
         w = self.window
         if kind == "ready":
-            w.set_answer("Ready! Say “Osiris” any time.")
-            w.hide_later(4)
+            if not config.problems and not skills.addon_problems:
+                w.set_answer(f"Ready! Say “{NAME}” any time.")
+                w.hide_later(4)
         elif kind == "status":
             w.set_answer(value)
             w.show()
@@ -741,30 +627,31 @@ class Osiris:
             self.awake_shown = False
             if self.busy:
                 return
-            if not value.strip():
+            text = value
+            if not text.strip():
                 w.set_state("idle")
-                w.set_answer("I didn't catch that. Say “Osiris” to try again.")
+                w.set_answer(f"I didn't catch that. Say “{NAME}” to try again.")
                 w.hide_later(4)
                 return
+            self.busy = True
             w.show()
-            w.set_heard(value)
+            w.set_heard(text)
             w.set_state("thinking")
             w.set_answer("")
-            self.busy = True
-            threading.Thread(target=self._respond, args=(value,), daemon=True).start()
+            threading.Thread(target=self._respond, args=(text,), daemon=True).start()
         elif kind == "answer":
             w.set_state("speaking")
             w.set_answer(value or "Done.")
         elif kind == "done":
             self.busy = False
-            if value and FOLLOW_UP_SECONDS > 0:
+            if value and SETTINGS["speech"]["follow_up_seconds"] > 0:
                 # Keep listening a few seconds for a follow-up question.
                 w.set_state("listening")
                 self.awake_shown = True
                 follow_up.set()
             else:
                 w.set_state("idle")
-                w.hide_later(HIDE_AFTER_SECONDS if value else 2)
+                w.hide_later(None if value else 2)
         elif kind == "followup_end":
             self.awake_shown = False
             w.set_state("idle")
@@ -790,20 +677,31 @@ class Osiris:
         self.events.put(("alert_done", None))
 
     def _respond(self, text):
-        if re.search(r"\b(quit|exit|close|shut down|turn off) (osiris|yourself)\b|^(quit|exit)$", text.lower()):
+        low = text.lower()
+        if re.search(r"\b(quit|exit|close|shut down|turn off) (yourself|" + re.escape(NAME.lower()) + r")\b|^(quit|exit)$", low):
             self.events.put(("answer", "Goodbye!"))
             speak("Goodbye!")
             self.events.put(("quit", None))
             return
-        try:
-            reply = skills.handle(text)
-        except Exception as e:  # a skill broke: tell the user rather than freeze
-            print("Skill error:", e, file=sys.stderr)
-            reply = "Sorry, something went wrong doing that."
+        reply = None
+        m = SWITCH_AI.search(low)
+        if m:
+            target = "claude" if m.group(2) in ("claude", "online") else "ollama"
+            self.brain.switch(target)
+            reply = ("Switched to Claude." if target == "claude"
+                     else f"Switched to Ollama. I'm using {SETTINGS['ai']['ollama_model']} on your Mac.")
+        elif re.search(r"\bwhich (ai|brain|model)\b|\bwho answers\b", low):
+            reply = f"I'm using {'Claude' if self.brain.provider == 'claude' else 'Ollama'}."
         if reply is None:
-            reply = self.brain.ask(text)
-        else:
-            self.brain.remember(text, reply)
+            try:
+                reply = skills.handle(text)
+            except Exception as e:  # a skill broke: tell the user rather than freeze
+                print("Skill error:", e, file=sys.stderr)
+                reply = "Sorry, something went wrong doing that."
+            if reply is None:
+                reply = self.brain.ask(text)
+            else:
+                self.brain.remember(text, reply)
         self.events.put(("answer", reply))
         if reply:
             speak(reply)
@@ -818,7 +716,7 @@ def only_one_osiris():
     try:
         fcntl.flock(_lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        print("Osiris is already running. Say \"Osiris\" to use it, or say \"Osiris, quit\" to stop it.")
+        print(f"{NAME} is already running. Say \"{NAME}\" to use it, or say \"{NAME}, quit\" to stop it.")
         sys.exit(0)
 
 
