@@ -11,7 +11,7 @@ Then ask it something:
 - Anything else, like "Why is the sky blue?" or "Give me a 3-day workout plan". These are answered by Claude.
 
 You can say it all in one go ("Osiris, what time is it?") or say "Osiris", wait for the chime, and then ask.
-You can also type into the box at the bottom of the window.
+You can also type into the box at the bottom of the window. Drag the window to move it, and press Esc or click ✕ to hide it.
 
 Listening happens **on your Mac**: your voice is never uploaded. Only the words of a question that Osiris can't answer itself are sent to Claude.
 
@@ -71,6 +71,10 @@ bash start.sh
 
 Keep the Terminal window open while you use Osiris. To quit, click the Terminal window and press `Ctrl + C`.
 
+### Getting updates
+
+When there's a new version, open Terminal in the Osiris folder and run `git pull` (or download the ZIP again), then `bash start.sh`.
+
 ### Next time
 
 Open Terminal, then type `cd `, drag the Osiris folder in, press Enter, and run `bash start.sh`.
@@ -92,7 +96,9 @@ Open Terminal, then type `cd `, drag the Osiris folder in, press Enter, and run 
 
 Open `osiris.py` in any text editor (TextEdit works). The settings are near the top:
 
-- `VOICE`: the voice it talks with, for example `"Samantha"` or `"Daniel"`. (Run `say -v '?'` in Terminal to list voices.)
+- `THEME`: the look of the window. `"orb"` (glowing Siri-style orb, the default), `"light"` (clean white) or `"gold"` (black and gold with an Egyptian eye).
+- `VOICE`: the voice it talks with. Leave it as `None` and Osiris picks the nicest English voice on your Mac. For a much more natural voice, open **System Settings → Accessibility → Spoken Content → System Voice → Manage Voices…**, download a voice marked **Premium** or **Enhanced** (for example "Ava (Premium)"), and restart Osiris.
+- `FRAMELESS`: set to `False` if you can't type into the window. That brings back the normal title bar.
 - `HIDE_AFTER_SECONDS`: how long the window stays after answering.
 - `WAKE_WORDS`: what wakes it up.
 - `SYSTEM_PROMPT`: Osiris's personality.
