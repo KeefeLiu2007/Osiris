@@ -1,0 +1,46 @@
+#!/bin/bash
+# One-time setup for Osiris. Run it with:  bash setup.sh
+cd "$(dirname "$0")"
+
+echo "== Setting up Osiris =="
+
+# 1. Find a Python 3.10+ that can draw windows (has tkinter).
+PY=""
+for candidate in /Library/Frameworks/Python.framework/Versions/3.1*/bin/python3 python3; do
+  if command -v "$candidate" >/dev/null 2>&1 && \
+     "$candidate" -c 'import sys, tkinter; assert sys.version_info >= (3, 10); assert tkinter.TkVersion >= 8.6' >/dev/null 2>&1; then
+    PY="$candidate"
+  fi
+done
+if [ -z "$PY" ]; then
+  echo
+  echo "I couldn't find a suitable Python."
+  echo "Please install the latest Python from https://www.python.org/downloads/macos/"
+  echo "(click the big yellow Download button, open the file, and click through the installer),"
+  echo "then run:  bash setup.sh  again."
+  exit 1
+fi
+echo "Using Python: $("$PY" --version)"
+
+# 2. Make a private box (a "virtual environment") for Osiris's add-ons and install them.
+"$PY" -m venv .venv || exit 1
+.venv/bin/python -m pip install --quiet --upgrade pip
+echo "Installing add-ons (this can take a minute)…"
+.venv/bin/python -m pip install --quiet -r requirements.txt || { echo "Install failed, see the message above."; exit 1; }
+
+# 3. Ask for the Claude API key (optional).
+if [ ! -f .env ]; then
+  echo
+  echo "Paste your Claude API key (it starts with sk-ant-) and press Enter."
+  echo "No key yet? Just press Enter. Osiris will still do simple things, and you can run this again later."
+  read -r -s -p "API key: " KEY
+  echo
+  if [ -n "$KEY" ]; then
+    echo "ANTHROPIC_API_KEY=$KEY" > .env
+    chmod 600 .env
+    echo "Saved your key in the .env file (it stays on your Mac)."
+  fi
+fi
+
+echo
+echo "All done! Start Osiris with:  bash start.sh"
