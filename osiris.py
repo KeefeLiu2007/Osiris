@@ -559,7 +559,27 @@ class Listener(threading.Thread):
 # Putting it together
 # ---------------------------------------------------------------------------
 
-SWITCH_AI = re.compile(r"\b(switch|change|swap|use|go)\b.*\b(claude|ollama|olama|llama|local|online)\b")
+def wanted_ai(text):
+    """Notice "switch to Ollama" / "use Claude", however the speech recognizer spelled it.
+    Returns "claude", "ollama" or None."""
+    t = text.lower()
+    if not re.search(r"\b(switch|change|swap|use|go|move|turn|put)\b", t):
+        return None
+    words = re.sub(r"[^a-z ]", " ", t).split()
+    # Only look at what comes after the verb ("switch to or lama" -> "to or lama")
+    for i, w in enumerate(words):
+        if w in ("switch", "change", "swap", "use", "go", "move", "turn", "put"):
+            words = words[i + 1:]
+            break
+    joined = "".join(words)  # "or lama" -> "orlama", "o llama" -> "ollama"
+    if re.search(r"l+ama|lamma|olam|llam|yama|lana\b", joined) or {"local", "offline"} & set(words):
+        return "ollama"
+    if {"claude", "claud", "cloud", "clawed", "clod", "clause", "claws", "clyde", "clued", "online"} & set(words) \
+            or "claude" in joined:
+        return "claude"
+    return None
+
+
 
 
 class Osiris:
@@ -684,9 +704,8 @@ class Osiris:
             self.events.put(("quit", None))
             return
         reply = None
-        m = SWITCH_AI.search(low)
-        if m:
-            target = "claude" if m.group(2) in ("claude", "online") else "ollama"
+        target = wanted_ai(low)
+        if target:
             self.brain.switch(target)
             reply = ("Switched to Claude." if target == "claude"
                      else f"Switched to Ollama. I'm using {SETTINGS['ai']['ollama_model']} on your Mac.")
