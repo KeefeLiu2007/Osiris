@@ -30,6 +30,9 @@ echo "Using Python: $("$PY" --version)"
 .venv/bin/python -m pip install --quiet --upgrade pip
 echo "Installing add-ons (this can take a minute)…"
 .venv/bin/python -m pip install --quiet -r requirements.txt || { echo "Install failed, see the message above."; exit 1; }
+echo "Installing Whisper, the accurate speech recognizer (this can take a few minutes)…"
+.venv/bin/python -m pip install --quiet faster-whisper \
+  || echo "Couldn't install Whisper on this Mac. Osiris will use the basic recognizer instead."
 
 # 3. Ask for the Claude API key (optional).
 if [ ! -f .env ]; then

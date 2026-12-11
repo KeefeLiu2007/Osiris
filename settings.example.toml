@@ -47,6 +47,20 @@ ollama_url = "http://localhost:11434"
 
 
 [speech]
+# Which speech recognizer writes down your requests (the wake word always uses the small one):
+#   "whisper" - much better with accents. Free and runs on your Mac. (recommended)
+#   "vosk"    - the small, basic one. Use it if Whisper is too slow on your Mac.
+recognizer = "whisper"
+
+# How good (and how big) the Whisper model is. It downloads once, the first time.
+#   "base.en"   - fastest, ~150 MB
+#   "small.en"  - good with accents, ~500 MB (recommended)
+#   "medium.en" - best with strong accents, ~1.5 GB, slower (a second or two per request)
+whisper_model = "small.en"
+
+# Words Whisper should expect: names, places or words it keeps getting wrong.
+hint = "Ollama, Claude, Spotify."
+
 listen_seconds = 8      # how long it waits for your request after you say its name
 follow_up_seconds = 6   # after answering, how long it listens for a follow-up (0 = off)
 

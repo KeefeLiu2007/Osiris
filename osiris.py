@@ -26,6 +26,7 @@ from pathlib import Path
 import config
 import skills
 from brain import Brain
+from hearing import Transcriber, strip_name
 from config import HERE, SETTINGS
 
 NAME = SETTINGS["assistant"]["name"]
@@ -609,7 +610,12 @@ class SubtitleWindow(Window):
 # ---------------------------------------------------------------------------
 
 class Listener(threading.Thread):
-    """Listens to the microphone forever and sends what it hears to the window."""
+    """Listens to the microphone forever and sends events to the window.
+
+    Vosk (tiny) spots the wake word and where each sentence starts and ends.
+    The audio of your request is then handed to Whisper, which is much better
+    at understanding accents.
+    """
 
     SAMPLE_RATE = 16000
 
@@ -622,10 +628,8 @@ class Listener(threading.Thread):
         if not speaking.is_set():
             self.audio.put(bytes(indata))
 
-    @staticmethod
-    def _strip_name(text):
-        rest = find_wake_word(text)
-        return rest if rest else text
+    def _request(self, audio, vosk_text, had_name):
+        self.events.put(("heard", (bytes(audio), vosk_text, had_name)))
 
     def run(self):
         try:
@@ -642,14 +646,16 @@ class Listener(threading.Thread):
             return KaldiRecognizer(model, self.SAMPLE_RATE)
 
         rec = new_recognizer()
-        awake = False          # True after the wake word, while waiting for a request
+        sentence = bytearray()  # audio of the sentence being spoken right now
+        awake = False           # True after the wake word, while waiting for a request
         awake_since = 0.0
-        partial_woke = False   # the wake word showed up in a partial result
+        partial_woke = False    # the wake word showed up in a partial result
         was_speaking = False
         following = False      # listening for a follow-up question (no name needed)
+        min_speech = self.SAMPLE_RATE * 2 * 0.6  # 0.6 seconds of audio
 
         try:
-            stream = sd.RawInputStream(samplerate=self.SAMPLE_RATE, blocksize=8000,
+            stream = sd.RawInputStream(samplerate=self.SAMPLE_RATE, blocksize=4000,
                                        dtype="int16", channels=1, callback=self._callback)
         except Exception as e:
             self.events.put(("error", f"Couldn't open the microphone: {e}"))
@@ -670,43 +676,45 @@ class Listener(threading.Thread):
                 if was_speaking:
                     # Forget anything half-heard while Osiris was talking.
                     was_speaking = False
-                    rec = new_recognizer()
+                    rec, sentence = new_recognizer(), bytearray()
                     with self.audio.mutex:
                         self.audio.queue.clear()
                     continue
                 if follow_up.is_set():
                     follow_up.clear()
-                    rec = new_recognizer()
+                    rec, sentence = new_recognizer(), bytearray()
                     awake, following, awake_since = True, True, time.time()
                 if data is None and not awake:
                     continue
 
-                speech = SETTINGS["speech"]
-                limit = speech["follow_up_seconds"] if following else speech["listen_seconds"]
+                limit = SETTINGS["speech"]["follow_up_seconds"] if following else SETTINGS["speech"]["listen_seconds"]
                 if awake and time.time() - awake_since > limit:
-                    # Nobody said anything after the wake word.
+                    # Time's up: use whatever was said, if anything.
                     final = json.loads(rec.FinalResult()).get("text", "")
-                    rec = new_recognizer()
-                    awake = False
-                    if following and not final:
+                    if final or len(sentence) > min_speech * 2:
+                        self._request(sentence, final, False)
+                    elif following:
                         self.events.put(("followup_end", None))
                     else:
-                        self.events.put(("command", self._strip_name(final)))
-                    following = False
+                        self.events.put(("heard", (b"", "", False)))
+                    rec, sentence = new_recognizer(), bytearray()
+                    awake = following = False
                     continue
                 if data is None:
                     continue
 
+                sentence.extend(data)
                 if rec.AcceptWaveform(data):
+                    # A sentence just ended.
                     text = json.loads(rec.Result()).get("text", "")
-                    if not text:
-                        continue
+                    audio, sentence = sentence, bytearray()
                     if awake:
-                        awake = following = False
-                        rec = new_recognizer()
-                        self.events.put(("command", self._strip_name(text)))
+                        if text or len(audio) > min_speech:
+                            awake = following = False
+                            rec = new_recognizer()
+                            self._request(audio, text, False)
                         continue
-                    rest = find_wake_word(text)
+                    rest = find_wake_word(text) if text else None
                     if rest is None and partial_woke:
                         rest = ""  # the name was heard a moment ago; wait for the request
                     partial_woke = False
@@ -714,11 +722,13 @@ class Listener(threading.Thread):
                         self.events.put(("wake", None))
                         if rest:
                             # "Osiris, what time is it" said in one go.
-                            self.events.put(("command", rest))
+                            self._request(audio, rest, True)
                         else:
                             awake, awake_since = True, time.time()
                         rec = new_recognizer()
                 else:
+                    if not awake and len(sentence) > self.SAMPLE_RATE * 2 * 20:
+                        sentence = sentence[-self.SAMPLE_RATE * 2 * 10:]  # don't keep endless chatter
                     partial = json.loads(rec.PartialResult()).get("partial", "")
                     if not partial:
                         continue
@@ -728,7 +738,6 @@ class Listener(threading.Thread):
                     elif find_wake_word(partial) is not None:
                         partial_woke = True
                         self.events.put(("wake", None))
-                        self.events.put(("partial", find_wake_word(partial)))
 
 
 # ---------------------------------------------------------------------------
@@ -768,6 +777,7 @@ class Osiris:
         skills.load_custom(SETTINGS.get("commands"), HERE / "my_skills")
         layout = SubtitleWindow if SETTINGS["look"].get("layout", "subtitles") == "subtitles" else Window
         self.window = layout(on_typed=lambda t: self.events.put(("command", t)))
+        self.ears = Transcriber(on_status=lambda s: self.events.put(("ears", s)))
         self.busy = False
         self.awake_shown = False
 
@@ -803,6 +813,27 @@ class Osiris:
         elif kind == "status":
             w.set_answer(value)
             w.show()
+        elif kind == "ears":
+            if value == "ready":
+                print("Whisper speech model ready.")
+            elif not self.busy:
+                w.show()
+                w.set_answer(value)
+                w.hide_later(10)
+        elif kind == "heard":
+            # The audio of a request: write it down with Whisper (if it's ready).
+            self.awake_shown = False
+            if self.busy:
+                return
+            audio, vosk_text, had_name = value
+            self.busy = True
+            w.show()
+            w.set_state("thinking")
+            threading.Thread(target=self._transcribe_then_respond, args=(audio, vosk_text, had_name),
+                             daemon=True).start()
+        elif kind == "transcribed":
+            w.set_heard(value)
+            w.set_answer("")
         elif kind == "error":
             w.set_state("idle")
             w.set_answer(value)
@@ -872,6 +903,24 @@ class Osiris:
         time.sleep(0.8)
         speak(text)
         self.events.put(("alert_done", None))
+
+    def _transcribe_then_respond(self, audio, vosk_text, had_name):
+        text = None
+        if self.ears.ready and audio:
+            try:
+                text = self.ears.transcribe(audio)
+            except Exception as e:
+                print("Whisper error:", e, file=sys.stderr)
+            if text and had_name:
+                text = strip_name(text)
+        if not text:
+            text = vosk_text  # fall back to the basic recognizer
+        if not text or not text.strip():
+            self.busy = False
+            self.events.put(("command", ""))
+            return
+        self.events.put(("transcribed", text))
+        self._respond(text)
 
     def _respond(self, text):
         low = text.lower()
