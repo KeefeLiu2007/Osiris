@@ -6,10 +6,12 @@ echo "== Setting up Osiris =="
 
 # 1. Find a Python 3.10+ that can draw windows (has tkinter).
 PY=""
-for candidate in /Library/Frameworks/Python.framework/Versions/3.1*/bin/python3 python3; do
+# The python.org installer is preferred (newest first); conda/Homebrew Python is only a fallback.
+for candidate in $(ls -d /Library/Frameworks/Python.framework/Versions/3.1*/bin/python3 2>/dev/null | sort -t. -k2 -n -r) python3; do
   if command -v "$candidate" >/dev/null 2>&1 && \
      "$candidate" -c 'import sys, tkinter; assert sys.version_info >= (3, 10); assert tkinter.TkVersion >= 8.6' >/dev/null 2>&1; then
     PY="$candidate"
+    break
   fi
 done
 if [ -z "$PY" ]; then
@@ -44,3 +46,4 @@ fi
 
 echo
 echo "All done! Start Osiris with:  bash start.sh"
+echo "Or, to have Osiris start by itself every time you log in:  bash autostart.sh on"

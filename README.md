@@ -1,19 +1,28 @@
 # Osiris
 
 Osiris is a little voice assistant for your Mac, a bit like Siri.
-Say **"Osiris"** and a small window pops up in the top-right corner of your screen.
+Say **"Osiris"** and a glowing atom pops up in the top-right corner of your screen.
 Then ask it something:
 
-- "What time is it?" / "What's the date?"
-- "Open Safari" / "Open Spotify"
-- "Search for chocolate cake recipes"
-- "Play lo-fi music" (opens a YouTube search)
-- Anything else, like "Why is the sky blue?" or "Give me a 3-day workout plan". These are answered by Claude.
+| Kind | Try saying |
+|---|---|
+| Time | "What time is it?" · "What's the date?" |
+| Timers and reminders | "Set a timer for 10 minutes" · "Remind me to call Mum in 20 minutes" · "Remind me at 6 pm to take the bins out" · "Set an alarm for 7 am" · "What timers do I have?" · "Cancel my timers" |
+| Your Mac | "Volume up" · "Set the volume to 30" · "Mute" · "Brightness down" · "Lock the screen" · "Open Safari" |
+| Music | "Pause" · "Play" · "Next song" · "What song is this?" · "Play Blinding Lights on Spotify" |
+| Weather | "What's the weather?" · "Will it rain tomorrow?" · "Weather in Paris" |
+| News | "What's the news?" · "News about football" |
+| The web | "Search for chocolate cake recipes" · "Play lo-fi music" (opens YouTube) |
+| Anything else | "Why is the sky blue?" · "Give me a 3-day workout plan". These are answered by Claude. |
+| Stopping Osiris | "Osiris, quit" |
 
 You can say it all in one go ("Osiris, what time is it?") or say "Osiris", wait for the chime, and then ask.
+**Follow-ups:** after Osiris answers, it keeps listening for a few seconds (the atom turns pink), so you can just ask "what about tomorrow?" or "tell me more" without saying its name again. It remembers the conversation for 30 minutes.
 You can also type into the box at the bottom of the window. Drag the window to move it, and press Esc or click ✕ to hide it.
 
-Listening happens **on your Mac**: your voice is never uploaded. Only the words of a question that Osiris can't answer itself are sent to Claude.
+Timers and reminders are saved, so they still go off if Osiris restarts. Your Mac needs to be awake, with Osiris running, for them to ring.
+
+Listening happens **on your Mac**: your voice is never uploaded. Only the words of a question that Osiris can't answer itself are sent to Claude. Weather comes from Open-Meteo and news from Google News, both free with no sign-up.
 
 ---
 
@@ -71,9 +80,29 @@ bash start.sh
 
 Keep the Terminal window open while you use Osiris. To quit, click the Terminal window and press `Ctrl + C`.
 
+### Step 6 (optional): Start Osiris automatically, without Terminal
+
+In Terminal, in the Osiris folder, run:
+
+```
+bash autostart.sh on
+```
+
+This makes a small **Osiris** app (in your home folder's Applications folder) and adds it to your Login Items, so Osiris starts by itself every time you log in. There's no Terminal window and no Dock icon. Just say "Osiris".
+- macOS will ask again whether **Osiris** can use the microphone. Click **Allow**.
+- To stop it for now, say "Osiris, quit". To turn off starting at login, run `bash autostart.sh off`.
+
 ### Getting updates
 
-When there's a new version, open Terminal in the Osiris folder and run `git pull` (or download the ZIP again), then `bash start.sh`.
+When there's a new version, open Terminal and run these one at a time:
+
+```
+cd ~/path/to/Osiris          (or type cd, a space, and drag the Osiris folder in)
+git pull
+bash setup.sh
+```
+
+Then say "Osiris, quit" and start it again (`bash start.sh`, or open the Osiris app). If you use autostart, run `bash autostart.sh on` again after updating.
 
 ### Next time
 
@@ -88,6 +117,11 @@ Open Terminal, then type `cd `, drag the Osiris folder in, press Enter, and run 
 | Osiris never hears me | Open **System Settings → Privacy & Security → Microphone** and turn on **Terminal**. Then quit Terminal fully (`Cmd + Q`) and start again. |
 | It hears me but doesn't wake up | Say "Osiris" clearly, then look at the grey text in the window to see what it heard. Add that word to `WAKE_WORDS` near the top of `osiris.py`. |
 | It wakes up by accident | Remove some of the sound-alike words from `WAKE_WORDS` in `osiris.py`. |
+| Brightness or "lock the screen" doesn't work | Osiris presses the keys for you, which needs permission. Open **System Settings → Privacy & Security → Accessibility** and turn on **Osiris** (or **Terminal** if you start it from Terminal). |
+| Music control doesn't work | The first time, macOS asks whether Osiris can control Spotify or Music. Click **OK**. If you missed it: **System Settings → Privacy & Security → Automation**. |
+| Weather is for the wrong town | Set `LOCATION = "Your Town"` near the top of `osiris.py`. |
+| The autostarted Osiris doesn't hear me | Open **System Settings → Privacy & Security → Microphone** and turn on **Osiris**. If something else is wrong, the log is at `~/Library/Logs/Osiris.log`. |
+| "Osiris is already running" | It's already on, maybe from autostart. Just say "Osiris". |
 | "couldn't find a suitable Python" | Do Step 1 again, then run `bash setup.sh` again. |
 | "My Claude API key doesn't seem to work" | Delete the hidden `.env` file in the Osiris folder (or run `rm .env` in Terminal from the Osiris folder), then run `bash setup.sh` again and paste a fresh key. |
 | "out of credit" | Add credit at <https://console.anthropic.com> under Billing. |
@@ -98,6 +132,9 @@ Open `osiris.py` in any text editor (TextEdit works). The settings are near the 
 
 - `THEME`: the look of the window. `"atom"` (glowing atom with orbiting electrons, the default), `"orb"` (plain glowing orb), `"light"` (clean white) or `"gold"` (black and gold with an Egyptian eye).
 - `VOICE`: the voice it talks with. Leave it as `None` and Osiris picks the nicest English voice on your Mac. For a much more natural voice, open **System Settings → Accessibility → Spoken Content → System Voice → Manage Voices…**, download a voice marked **Premium** or **Enhanced** (for example "Ava (Premium)"), and restart Osiris.
+- `LOCATION` / `TEMPERATURE_UNIT`: your town and °C or °F for the weather. By default these are worked out from your internet connection.
+- `FOLLOW_UP_SECONDS`: how long Osiris listens for a follow-up after answering. Set it to `0` to turn this off.
+- `FORGET_AFTER_MINUTES`: how long Osiris remembers the conversation.
 - `FRAMELESS`: set to `False` if you can't type into the window. That brings back the normal title bar.
 - `HIDE_AFTER_SECONDS`: how long the window stays after answering.
 - `WAKE_WORDS`: what wakes it up.
