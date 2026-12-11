@@ -45,7 +45,7 @@ WAKE_WORDS = [
     "oh siri is", "o siri is", "a siris", "siris", "cyrus", "osiri",
 ]
 
-THEME = "orb"            # how the window looks: "orb", "light" or "gold"
+THEME = "atom"           # how the window looks: "atom", "orb", "light" or "gold"
 FRAMELESS = True         # False puts back the normal title bar (try it if typing in the window doesn't work)
 VOICE = None             # e.g. "Ava (Premium)" or "Daniel". None = the nicest English voice on your Mac.
 HIDE_AFTER_SECONDS = 8   # how long the window stays after Osiris answers
@@ -255,6 +255,12 @@ import math
 
 # Each look ("theme") is just a set of colours and an emblem style.
 THEMES = {
+    "atom": {
+        "panel": "#14141f", "border": "#2e2e48", "fg": "#f4f4fa", "dim": "#8e8ea8",
+        "field": "#22223a", "alpha": 0.94, "emblem": "atom",
+        "title_font": ("Helvetica Neue", 20, "bold"), "font": "Helvetica Neue",
+        "states": {"idle": "#6c5ce7", "listening": "#ff4f8b", "thinking": "#ffb020", "speaking": "#3ec7ff"},
+    },
     "orb": {
         "panel": "#14141f", "border": "#2e2e48", "fg": "#f4f4fa", "dim": "#8e8ea8",
         "field": "#22223a", "alpha": 0.94, "emblem": "orb",
@@ -296,10 +302,12 @@ class Window:
 
     WIDTH = 400
     PAD = 20
-    EMBLEM = 46  # size of the animated orb / dot / eye
+    EMBLEM = 46  # size of the animated orb / dot / eye (the atom is drawn bigger)
 
     def __init__(self, on_typed):
-        self.t = THEMES.get(THEME, THEMES["orb"])
+        self.t = THEMES.get(THEME, THEMES["atom"])
+        if self.t["emblem"] == "atom":
+            self.EMBLEM = 72
         self.on_typed = on_typed
         self.hide_job = None
         self.state = "idle"
@@ -336,8 +344,8 @@ class Window:
         self.ex, self.ey = P + self.EMBLEM / 2, P + self.EMBLEM / 2
 
         tx = P + self.EMBLEM + 14
-        c.create_text(tx, P + 4, text="Osiris", anchor="nw", fill=t["fg"], font=t["title_font"])
-        self.status = c.create_text(tx, P + 36, text="", anchor="nw", fill=t["dim"], font=(t["font"], 12))
+        c.create_text(tx, P + self.EMBLEM / 2 - 20, text="Osiris", anchor="nw", fill=t["fg"], font=t["title_font"])
+        self.status = c.create_text(tx, P + self.EMBLEM / 2 + 12, text="", anchor="nw", fill=t["dim"], font=(t["font"], 12))
         self.close_btn = c.create_text(self.WIDTH - P, P, text="✕", anchor="ne", fill=t["dim"], font=(t["font"], 13))
         c.tag_bind(self.close_btn, "<Button-1>", lambda e: self.hide())
 
@@ -433,7 +441,9 @@ class Window:
         c.delete("emblem")
         x, y, R = self.ex, self.ey, self.EMBLEM / 2
         style = t["emblem"]
-        if style == "orb":
+        if style == "atom":
+            self._draw_atom(x, y, R, pulse)
+        elif style == "orb":
             # A soft glow made of rings fading into the panel colour.
             glow = 4 + 8 * pulse
             for i in range(6, 0, -1):
@@ -470,6 +480,55 @@ class Window:
             c.create_oval(x - pr, y - pr, x + pr, y + pr, outline="", fill=self.colour, tags="emblem")
 
         self.root.after(33, self._animate)
+
+    def _draw_atom(self, x, y, R, pulse):
+        """A glowing nucleus with three electrons racing around tilted orbits."""
+        c, t = self.canvas, self.t
+        col = self.colour
+        # Electrons move faster when Osiris is busy.
+        self.spin = getattr(self, "spin", 0.0) + {"idle": 0.03, "listening": 0.12,
+                                                   "thinking": 0.2, "speaking": 0.14}[self.state]
+        a, b = R * 0.98, R * 0.36           # orbit size (long and short radius)
+        steps = 48
+        for k in range(3):
+            tilt = math.pi / 3 * k + 0.35
+            ct, st = math.cos(tilt), math.sin(tilt)
+
+            def point(angle):
+                ex, ey = a * math.cos(angle), b * math.sin(angle)
+                return x + ex * ct - ey * st, y + ex * st + ey * ct
+
+            pts = []
+            for i in range(steps + 1):
+                pts.extend(point(2 * math.pi * i / steps))
+            c.create_line(pts, fill=_mix(t["panel"], col, 0.22), width=4, smooth=True, tags="emblem")
+            c.create_line(pts, fill=_mix(t["panel"], col, 0.8), width=1.5, smooth=True, tags="emblem")
+
+            # The electron, with a short fading tail behind it.
+            ang = self.spin * (1 + 0.15 * k) + k * 2.1
+            for j in range(5, 0, -1):
+                tx, ty = point(ang - j * 0.12)
+                r = 1.2 + 0.3 * (5 - j)
+                c.create_oval(tx - r, ty - r, tx + r, ty + r, outline="",
+                              fill=_mix(t["panel"], col, 0.15 * (6 - j)), tags="emblem")
+            ex, ey = point(ang)
+            for r, mix in ((6.5, 0.3), (4.5, 0.6)):
+                c.create_oval(ex - r, ey - r, ex + r, ey + r, outline="",
+                              fill=_mix(t["panel"], col, mix), tags="emblem")
+            c.create_oval(ex - 3, ey - 3, ex + 3, ey + 3, outline="",
+                          fill=_mix(col, "#ffffff", 0.6), tags="emblem")
+
+        # Glowing nucleus in the middle.
+        glow = R * (0.16 + 0.06 * pulse)
+        for i in range(5, 0, -1):
+            rr = glow + i * 1.8
+            c.create_oval(x - rr, y - rr, x + rr, y + rr, outline="",
+                          fill=_mix(t["panel"], col, 0.12 + (5 - i) * 0.1), tags="emblem")
+        core = R * (0.15 + 0.03 * pulse)
+        c.create_oval(x - core, y - core, x + core, y + core, outline="", fill=col, tags="emblem")
+        hi = core * 0.45
+        c.create_oval(x - hi - core * 0.3, y - hi - core * 0.3, x + hi - core * 0.3, y + hi - core * 0.3,
+                      outline="", fill=_mix(col, "#ffffff", 0.5), tags="emblem")
 
     # -- used by the rest of Osiris -------------------------------------------
 

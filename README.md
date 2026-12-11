@@ -96,7 +96,7 @@ Open Terminal, then type `cd `, drag the Osiris folder in, press Enter, and run 
 
 Open `osiris.py` in any text editor (TextEdit works). The settings are near the top:
 
-- `THEME`: the look of the window. `"orb"` (glowing Siri-style orb, the default), `"light"` (clean white) or `"gold"` (black and gold with an Egyptian eye).
+- `THEME`: the look of the window. `"atom"` (glowing atom with orbiting electrons, the default), `"orb"` (plain glowing orb), `"light"` (clean white) or `"gold"` (black and gold with an Egyptian eye).
 - `VOICE`: the voice it talks with. Leave it as `None` and Osiris picks the nicest English voice on your Mac. For a much more natural voice, open **System Settings → Accessibility → Spoken Content → System Voice → Manage Voices…**, download a voice marked **Premium** or **Enhanced** (for example "Ava (Premium)"), and restart Osiris.
 - `FRAMELESS`: set to `False` if you can't type into the window. That brings back the normal title bar.
 - `HIDE_AFTER_SECONDS`: how long the window stays after answering.
