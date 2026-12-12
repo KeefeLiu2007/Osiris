@@ -559,11 +559,11 @@ class SubtitleWindow(Window):
             heard = "Listening…"
         y = P
         if heard:
-            c.create_text(W / 2, y, text=heard, anchor="n", width=W - 2 * P, justify="center",
+            c.create_text(W / 2, y, text=heard, anchor="n", width=W - 3 * P, justify="center",
                           fill=t["dim"], font=(t["font"], 14, "italic"), tags="text")
             y = c.bbox("text")[3] + 6
         if self.answer_text:
-            c.create_text(W / 2, y, text=self.answer_text, anchor="n", width=W - 2 * P, justify="center",
+            c.create_text(W / 2, y, text=self.answer_text, anchor="n", width=W - 3 * P, justify="center",
                           fill=t["fg"], font=(t["font"], int(SETTINGS["look"].get("subtitle_size", 20))), tags="text")
             y = c.bbox("text")[3] + 6
         if self.typing:
@@ -773,6 +773,17 @@ class Listener(threading.Thread):
 # Putting it together
 # ---------------------------------------------------------------------------
 
+def asks_which_ai(text):
+    """Notice questions like "which AI are you using?" or "are you on Claude or Ollama?"."""
+    t = re.sub(r"[^a-z ]", " ", text.lower())
+    ais = r"(claude|claud|cloud|clawed|ollama|olama|llama|lama|gpt|chat gpt|chatgpt|gemma|gemini)"
+    return bool(
+        re.search(r"\b(which|what)\b.*\b(ai|a i|model|brain|llm|language model|engine)\b", t)
+        or re.search(r"\b(are|is) (you|this|it)\b.*\b" + ais + r"\b", t)
+        or re.search(r"\bwhat (are|is) (you|this) (running|powered|built|made) (on|by|with)\b", t)
+        or re.search(r"\bwho (answers|made you|powers you)\b", t))
+
+
 def wanted_ai(text):
     """Notice "switch to Ollama" / "use Claude", however the speech recognizer spelled it.
     Returns "claude", "ollama" or None."""
@@ -959,13 +970,15 @@ class Osiris:
             self.events.put(("quit", None))
             return
         reply = None
-        target = wanted_ai(low)
+        target = None if asks_which_ai(low) else wanted_ai(low)
         if target:
             self.brain.switch(target)
             reply = ("Switched to Claude." if target == "claude"
                      else f"Switched to Ollama. I'm using {SETTINGS['ai']['ollama_model']} on your Mac.")
-        elif re.search(r"\bwhich (ai|brain|model)\b|\bwho answers\b", low):
-            reply = f"I'm using {'Claude' if self.brain.provider == 'claude' else 'Ollama'}."
+        if asks_which_ai(low):
+            reply = (f"I'm using Claude, the {SETTINGS['ai']['claude_model']} model, over the internet."
+                     if self.brain.provider == "claude" else
+                     f"I'm using Ollama, with the {SETTINGS['ai']['ollama_model']} model running on your Mac.")
         if reply is None:
             try:
                 reply = skills.handle(text)
