@@ -23,6 +23,7 @@ Every setting has a note above it explaining what it does. The main ones:
 | `personality` | How it talks. Try "You are a pirate. Speak like one." |
 | `[ai] provider` | `"claude"` (smartest, needs an API key) or `"ollama"` (free, runs on your Mac). |
 | `[speech] whisper_model` | How accurate speech recognition is: `"base.en"` (fast), `"small.en"` (default) or `"medium.en"` (best with strong accents). |
+| `[speech] stop_after_silence` | How long a pause (in seconds) means you've finished talking. Default 0.7. Lower it to make Osiris answer sooner, or raise it if it cuts you off. |
 | `[speech] hint` | Names or words Whisper should expect, like your friends' names. |
 | `[voice] name` / `rate` | Which voice it uses and how fast it talks. |
 | `[look] layout` | `"subtitles"` (just the floating atom, with words as subtitles at the bottom of the screen) or `"panel"` (the atom and the text together in one small window). |

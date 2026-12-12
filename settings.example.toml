@@ -61,6 +61,10 @@ whisper_model = "small.en"
 # Words Whisper should expect: names, places or words it keeps getting wrong.
 hint = "Ollama, Claude, Spotify."
 
+# How long a pause (in seconds) means you've finished talking. Lower = Osiris
+# answers sooner, but might cut you off if you pause mid-sentence.
+stop_after_silence = 0.7
+
 listen_seconds = 8      # how long it waits for your request after you say its name
 follow_up_seconds = 6   # after answering, how long it listens for a follow-up (0 = off)
 
