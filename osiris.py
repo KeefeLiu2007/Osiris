@@ -14,6 +14,7 @@ How it fits together (each part is its own file):
 """
 
 import json
+from array import array
 import queue
 import re
 import subprocess
@@ -82,6 +83,14 @@ def speak(text):
         finally:
             time.sleep(0.3)
             speaking.clear()
+
+
+def loudness(pcm16):
+    """How loud a bit of 16-bit audio is (root mean square)."""
+    samples = array("h", pcm16)
+    if not samples:
+        return 0.0
+    return (sum(x * x for x in samples[::4]) / len(samples[::4])) ** 0.5
 
 
 def find_wake_word(text):
@@ -653,6 +662,10 @@ class Listener(threading.Thread):
         was_speaking = False
         following = False      # listening for a follow-up question (no name needed)
         min_speech = self.SAMPLE_RATE * 2 * 0.6  # 0.6 seconds of audio
+        stop_after = float(SETTINGS["speech"].get("stop_after_silence", 0.7))
+        noise = 300.0          # how loud the room is when nobody talks (learned as we go)
+        heard_voice = False    # has anyone spoken in this sentence yet?
+        quiet_for = 0.0        # seconds of silence since they last spoke
 
         try:
             stream = sd.RawInputStream(samplerate=self.SAMPLE_RATE, blocksize=4000,
@@ -677,6 +690,7 @@ class Listener(threading.Thread):
                     # Forget anything half-heard while Osiris was talking.
                     was_speaking = False
                     rec, sentence = new_recognizer(), bytearray()
+                    heard_voice, quiet_for = False, 0.0
                     with self.audio.mutex:
                         self.audio.queue.clear()
                     continue
@@ -684,6 +698,7 @@ class Listener(threading.Thread):
                     follow_up.clear()
                     rec, sentence = new_recognizer(), bytearray()
                     awake, following, awake_since = True, True, time.time()
+                    heard_voice, quiet_for = False, 0.0
                 if data is None and not awake:
                     continue
 
@@ -704,9 +719,23 @@ class Listener(threading.Thread):
                     continue
 
                 sentence.extend(data)
-                if rec.AcceptWaveform(data):
+
+                # Is someone talking? Compare this bit of sound with the room's background noise.
+                level = loudness(data)
+                if level > max(400.0, noise * 3):
+                    heard_voice, quiet_for = True, 0.0
+                else:
+                    noise = noise * 0.95 + level * 0.05
+                    quiet_for += len(data) / (self.SAMPLE_RATE * 2)
+                # Stop as soon as you've finished talking to Osiris, rather than
+                # waiting for the speech recognizer's own (slower) pause detection.
+                cut = (awake or partial_woke) and heard_voice and stop_after > 0 and quiet_for >= stop_after
+
+                ended = rec.AcceptWaveform(data)
+                if ended or cut:
                     # A sentence just ended.
-                    text = json.loads(rec.Result()).get("text", "")
+                    heard_voice, quiet_for = False, 0.0
+                    text = json.loads(rec.Result() if ended else rec.FinalResult()).get("text", "")
                     audio, sentence = sentence, bytearray()
                     if awake:
                         if text or len(audio) > min_speech:
