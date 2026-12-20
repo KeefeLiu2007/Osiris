@@ -38,6 +38,8 @@ Keep answers to one to three short, natural sentences.
 # You can also switch by voice: "Osiris, switch to Ollama" / "Osiris, switch to Claude".
 provider = "claude"
 
+# "claude-opus-5-5" is the smartest. For quicker (and much cheaper) answers,
+# try "claude-haiku-5-5".
 claude_model = "claude-opus-5-5"
 
 # Any model from https://ollama.com/library. Download it first in Terminal: ollama pull gemma3:4b
@@ -52,11 +54,14 @@ ollama_url = "http://localhost:11434"
 #   "vosk"    - the small, basic one. Use it if Whisper is too slow on your Mac.
 recognizer = "whisper"
 
-# How good (and how big) the Whisper model is. It downloads once, the first time.
+# Which Whisper model to use. It downloads once, the first time.
+#   "auto"      - the best one for your Mac (recommended). On Apple Silicon (M1, M2, M3...)
+#                 that's Whisper large-v3-turbo (~1.6 GB), which is great with accents
+#                 and quick. On Intel Macs it's "small.en".
 #   "base.en"   - fastest, ~150 MB
-#   "small.en"  - good with accents, ~500 MB (recommended)
-#   "medium.en" - best with strong accents, ~1.5 GB, slower (a second or two per request)
-whisper_model = "small.en"
+#   "small.en"  - good with accents, ~500 MB
+#   "medium.en" - better with strong accents, ~1.5 GB, slower
+speech_model = "auto"
 
 # Words Whisper should expect: names, places or words it keeps getting wrong.
 hint = "Ollama, Claude, Spotify."
@@ -89,6 +94,8 @@ layout = "subtitles"
 atom_size = 84           # size of the floating atom ("subtitles" layout)
 subtitle_size = 20       # size of the subtitle text
 subtitle_width = 900     # widest the subtitles get, in pixels
+subtitle_background = false  # true puts the subtitles in a dark box
+subtitle_shadow = true       # a faint shadow behind the letters so they're easy to read
 
 # "atom", "orb", "light" or "gold"
 theme = "atom"

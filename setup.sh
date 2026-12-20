@@ -33,6 +33,11 @@ echo "Installing add-ons (this can take a minute)…"
 echo "Installing Whisper, the accurate speech recognizer (this can take a few minutes)…"
 .venv/bin/python -m pip install --quiet faster-whisper \
   || echo "Couldn't install Whisper on this Mac. Osiris will use the basic recognizer instead."
+if [ "$(.venv/bin/python -c 'import platform; print(platform.machine())')" = "arm64" ]; then
+  echo "Installing the Apple Silicon version of Whisper (better with accents, and quick)…"
+  .venv/bin/python -m pip install --quiet mlx-whisper \
+    || echo "Couldn't install it. Osiris will use the standard Whisper instead."
+fi
 
 # 3. Ask for the Claude API key (optional).
 if [ ! -f .env ]; then

@@ -22,10 +22,11 @@ Every setting has a note above it explaining what it does. The main ones:
 | `wake_words` | What wakes it up. **If you rename it, change these too.** |
 | `personality` | How it talks. Try "You are a pirate. Speak like one." |
 | `[ai] provider` | `"claude"` (smartest, needs an API key) or `"ollama"` (free, runs on your Mac). |
-| `[speech] whisper_model` | How accurate speech recognition is: `"base.en"` (fast), `"small.en"` (default) or `"medium.en"` (best with strong accents). |
+| `[speech] speech_model` | Which Whisper model writes down what you say. `"auto"` (default) picks the best for your Mac: large-v3-turbo on Apple Silicon, `"small.en"` on Intel. You can also pick `"base.en"`, `"small.en"` or `"medium.en"`. |
 | `[speech] stop_after_silence` | How long a pause (in seconds) means you've finished talking. Default 0.7. Lower it to make Osiris answer sooner, or raise it if it cuts you off. |
 | `[speech] hint` | Names or words Whisper should expect, like your friends' names. |
 | `[voice] name` / `rate` | Which voice it uses and how fast it talks. |
+| `[look] subtitle_background` / `subtitle_shadow` | Put the subtitles in a dark box (`true`), or leave them as plain text with a faint shadow (default). |
 | `[look] layout` | `"subtitles"` (just the floating atom, with words as subtitles at the bottom of the screen) or `"panel"` (the atom and the text together in one small window). |
 | `[look] theme` | `"atom"`, `"orb"`, `"light"` or `"gold"`. |
 | `[look.colours]` | Change any colour, such as the background or the atom's colour when listening. |

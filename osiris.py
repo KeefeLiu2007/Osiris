@@ -68,6 +68,12 @@ def pick_voice():
 
 def speak(text):
     """Say text out loud with the Mac's built-in voice (blocks until done)."""
+    speak_all([text])
+
+
+def speak_all(sentences):
+    """Say each sentence as it arrives (any iterable, even one still being filled),
+    keeping the "speaking" flag on the whole time so Osiris doesn't hear itself."""
     global _voice
     with _speech_lock:
         speaking.set()
@@ -79,7 +85,9 @@ def speak(text):
                 cmd += ["-v", _voice]
             if SETTINGS["voice"].get("rate"):
                 cmd += ["-r", str(SETTINGS["voice"]["rate"])]
-            subprocess.run(cmd + [text], check=False)
+            for text in sentences:
+                if text and text.strip():
+                    subprocess.run(cmd + [text], check=False)
         finally:
             time.sleep(0.3)
             speaking.clear()
@@ -366,7 +374,9 @@ class Window:
         c, t = self.canvas, self.t
         col = self.colour
         bare = getattr(self, "bare", False)  # floating on the desktop with nothing behind it
-        shadow = "#0c0c14"
+        # With nothing behind it, fades go towards a darker shade of the same colour
+        # (never black), so there are no dark outlines.
+        base = _mix(col, "#000000", 0.35) if bare else t["panel"]
         # Electrons move faster when Osiris is busy.
         self.spin = getattr(self, "spin", 0.0) + {"idle": 0.03, "listening": 0.12,
                                                    "thinking": 0.2, "speaking": 0.14}[self.state]
@@ -384,7 +394,6 @@ class Window:
             for i in range(steps + 1):
                 pts.extend(point(2 * math.pi * i / steps))
             if bare:
-                c.create_line(pts, fill=shadow, width=4.5, smooth=True, tags="emblem")
                 c.create_line(pts, fill=col, width=2, smooth=True, tags="emblem")
             else:
                 c.create_line(pts, fill=_mix(t["panel"], col, 0.22), width=4, smooth=True, tags="emblem")
@@ -396,22 +405,21 @@ class Window:
                 tx, ty = point(ang - j * 0.12)
                 r = 1.2 + 0.3 * (5 - j)
                 c.create_oval(tx - r, ty - r, tx + r, ty + r, outline="",
-                              fill=_mix(shadow if bare else t["panel"], col, 0.15 * (6 - j)), tags="emblem")
+                              fill=_mix(base, col, 0.4 + 0.1 * (6 - j) if bare else 0.15 * (6 - j)), tags="emblem")
             ex, ey = point(ang)
-            rings = ((6.5, 0.0), (5, 1.0)) if bare else ((6.5, 0.3), (4.5, 0.6))
+            rings = ((5, 1.0),) if bare else ((6.5, 0.3), (4.5, 0.6))
             for r, mix in rings:
                 c.create_oval(ex - r, ey - r, ex + r, ey + r, outline="",
-                              fill=_mix(shadow if bare else t["panel"], col, mix), tags="emblem")
+                              fill=_mix(base, col, mix), tags="emblem")
             c.create_oval(ex - 3, ey - 3, ex + 3, ey + 3, outline="",
                           fill=_mix(col, "#ffffff", 0.6), tags="emblem")
 
         # Glowing nucleus in the middle.
         glow = R * (0.16 + 0.06 * pulse)
         if bare:
-            rr = glow + 6
-            c.create_oval(x - rr, y - rr, x + rr, y + rr, outline=col, width=1.5, tags="emblem")
-            rr = R * 0.2 + 2.5
-            c.create_oval(x - rr, y - rr, x + rr, y + rr, outline="", fill=shadow, tags="emblem")
+            rr = glow + 5  # a soft halo in the atom's own colour
+            c.create_oval(x - rr, y - rr, x + rr, y + rr, outline="", fill=_mix(base, col, 0.55),
+                          tags="emblem")
         else:
             for i in range(5, 0, -1):
                 rr = glow + i * 1.8
@@ -558,14 +566,30 @@ class SubtitleWindow(Window):
         if not heard and not self.answer_text and self.state == "listening":
             heard = "Listening…"
         y = P
+        look = SETTINGS["look"]
+        boxed = look.get("subtitle_background", False)
+        # Without the box, a faint shadow just behind the letters keeps them readable
+        # on light and dark backgrounds.
+        shadow = (not boxed) and look.get("subtitle_shadow", True)
+        try:
+            fg = t["fg"].lstrip("#")
+            light_text = sum(int(fg[i:i + 2], 16) for i in (0, 2, 4)) > 380
+        except ValueError:
+            light_text = True
+        shade = "#1c1c22" if light_text else "#f4f4f6"
+
+        def line(text, colour, font):
+            if shadow:
+                c.create_text(W / 2 + 1, y + 1, text=text, anchor="n", width=W - 3 * P, justify="center",
+                              fill=shade, font=font, tags="shadow")
+            c.create_text(W / 2, y, text=text, anchor="n", width=W - 3 * P, justify="center",
+                          fill=colour, font=font, tags="text")
+            return c.bbox("text")[3] + 6
+
         if heard:
-            c.create_text(W / 2, y, text=heard, anchor="n", width=W - 3 * P, justify="center",
-                          fill=t["dim"], font=(t["font"], 14, "italic"), tags="text")
-            y = c.bbox("text")[3] + 6
+            y = line(heard, t["dim"] if boxed else _mix(t["dim"], t["fg"], 0.5), (t["font"], 14, "italic"))
         if self.answer_text:
-            c.create_text(W / 2, y, text=self.answer_text, anchor="n", width=W - 3 * P, justify="center",
-                          fill=t["fg"], font=(t["font"], int(SETTINGS["look"].get("subtitle_size", 20))), tags="text")
-            y = c.bbox("text")[3] + 6
+            y = line(self.answer_text, t["fg"], (t["font"], int(look.get("subtitle_size", 20)), "bold"))
         if self.typing:
             c.create_window(P, y + 4, anchor="nw", window=self.entry, width=W - 2 * P, height=34)
             y += 4 + 34 + 6
@@ -575,8 +599,9 @@ class SubtitleWindow(Window):
         h = y + P - 6
         box = c.bbox("text")
         left, right = (P, W - P) if self.typing or not box else (box[0] - P, box[2] + P)
-        pill = _rounded_rect(c, left, 1, right, h - 1, 22, fill=t["panel"], outline=t["border"], width=1)
-        c.tag_lower(pill)
+        if boxed or self.typing:
+            pill = _rounded_rect(c, left, 1, right, h - 1, 22, fill=t["panel"], outline="", width=0)
+            c.tag_lower(pill)
         c.config(height=h)
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         self.subs.geometry(f"{W}x{h}+{(sw - W) // 2}+{sh - h - 90}")
@@ -986,12 +1011,35 @@ class Osiris:
                 print("Skill error:", e, file=sys.stderr)
                 reply = "Sorry, something went wrong doing that."
             if reply is None:
-                reply = self.brain.ask(text)
-            else:
-                self.brain.remember(text, reply)
+                self._ask_ai(text)
+                return
+            self.brain.remember(text, reply)
         self.events.put(("answer", reply))
         if reply:
             speak(reply)
+        self.events.put(("done", reply))
+
+
+    def _ask_ai(self, text):
+        """Ask the AI, and start speaking (and showing) each sentence as soon as it's written."""
+        lines = queue.Queue()
+        voice = threading.Thread(target=speak_all, args=(iter(lines.get, None),), daemon=True)
+        voice.start()
+        said = []
+
+        def on_sentence(sentence):
+            said.append(sentence)
+            self.events.put(("answer", " ".join(said)))
+            lines.put(sentence)
+
+        try:
+            reply = self.brain.ask(text, on_sentence=on_sentence)
+        except Exception as e:  # never leave Osiris stuck "thinking"
+            print("AI error:", e, file=sys.stderr)
+            reply = "Sorry, something went wrong."
+            on_sentence(reply)
+        lines.put(None)
+        voice.join()
         self.events.put(("done", reply))
 
 
