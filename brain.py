@@ -62,8 +62,10 @@ a word looks wrong, guess what was meant.
 {SETTINGS['assistant']['personality'].strip()}
 
 How you work: {engine} If asked which AI or model you are, say exactly that. The user can switch by
-saying "{name}, switch to Claude" or "{name}, switch to Ollama". Each message starts with the current
-date and time in square brackets. The user's location is {location}.
+saying "{name}, switch to Claude" or "{name}, switch to Ollama". The user's location is {location}.
+Each message ends with a background note giving the current date and time. Use it only when the
+question needs it. Never read it out, never start a reply with the date or time, and never copy
+the note's format.
 
 What the {name} app can do by itself:
 {BUILT_IN_ABILITIES.format(name=name)}{custom}
@@ -112,6 +114,57 @@ def load_api_key():
     return None
 
 
+NOTE = "\n\n(Background note, not to be read out: it is now {stamp}.)"
+_NOTE_RE = re.compile(r"\n\n\(Background note, not to be read out: [^)]*\)$")
+
+
+def _strip_date(text):
+    """Safety net: drop a date or time that the AI echoed at the start of its reply."""
+    text = re.sub(r"^\s*[\[(][^\])]{0,60}\b(19|20)\d\d\b[^\])]{0,30}[\])]\s*", "", text)
+    return re.sub(r"^\s*\(?Background note[^)]*\)?\s*", "", text)
+
+
+class _Sentences:
+    """Collects the reply as it streams in and hands it over a sentence at a time,
+    so Osiris can start speaking before the whole answer is written."""
+
+    def __init__(self, on_sentence):
+        self.on_sentence = on_sentence
+        self.buffer = ""
+        self.started = False
+        self.said = []
+
+    def feed(self, chunk):
+        self.buffer += chunk
+        while True:
+            m = re.search(r"[.!?…](?=\s)|\n", self.buffer)
+            if not m:
+                return
+            self._send(self.buffer[:m.end()])
+            self.buffer = self.buffer[m.end():]
+
+    def flush(self):
+        self._send(self.buffer)
+        self.buffer = ""
+
+    def _send(self, piece):
+        if not self.started:
+            stripped = _strip_date(piece)
+            if piece.strip() and not stripped.strip():
+                return  # the whole piece was just an echoed date
+            piece = stripped
+        piece = _plain(piece)
+        if piece:
+            self.started = True
+            self.said.append(piece)
+            if self.on_sentence:
+                self.on_sentence(piece)
+
+    @property
+    def text(self):
+        return " ".join(self.said)
+
+
 def _plain(text):
     """Remove markdown that would sound odd when read aloud."""
     text = re.sub(r"[*_#`>]+", "", text)
@@ -129,6 +182,7 @@ class Brain:
         if key:
             import anthropic
             self.claude = anthropic.Anthropic(api_key=key)
+        self.warm_up()
 
     @property
     def ready(self):
@@ -138,6 +192,7 @@ class Brain:
         if provider != self.provider:
             self.provider = provider
             self.messages = []  # each AI keeps its own conversation
+            self.warm_up()
         remember_provider(provider)
 
     def _maybe_forget(self):
@@ -155,31 +210,55 @@ class Brain:
         self.messages.append({"role": "user", "content": text})
         self.messages.append({"role": "assistant", "content": reply})
 
-    def ask(self, text):
+    def ask(self, text, on_sentence=None):
+        """Answer a question. If on_sentence is given, it's called with each sentence
+        as soon as it's ready (everything in the answer goes through it)."""
         self._maybe_forget()
         start = len(self.messages)
-        # The time goes with each question (the system prompt never changes).
+        # The time goes at the end of each question (the system prompt never changes),
+        # worded so the AI doesn't read it out.
         stamp = datetime.now().strftime("%A %-d %B %Y, %-I:%M %p")
-        self.messages.append({"role": "user", "content": f"[{stamp}] {text}"})
+        self.messages.append({"role": "user", "content": text + NOTE.format(stamp=stamp)})
+        out = _Sentences(on_sentence)
         try:
             if self.provider == "ollama":
-                answer = self._ask_ollama()
+                self._ask_ollama(out)
             else:
-                answer = self._ask_claude()
+                self._ask_claude(out)
         except _Problem as p:
             del self.messages[start:]
-            return str(p)
-        return answer or "Hmm, I don't have an answer for that."
+            out.flush()
+            out._send(str(p))
+            return out.text
+        out.flush()
+        if not out.text:
+            out._send("Hmm, I don't have an answer for that.")
+        return out.text
+
+    def warm_up(self):
+        """Load the Ollama model in the background now, so the first answer is quick."""
+        if self.provider != "ollama":
+            return
+        import threading
+
+        def go():
+            import httpx
+            try:
+                httpx.post(SETTINGS["ai"]["ollama_url"].rstrip("/") + "/api/chat", timeout=120, json={
+                    "model": SETTINGS["ai"]["ollama_model"], "messages": [], "keep_alive": "30m"})
+            except Exception:
+                pass
+        threading.Thread(target=go, daemon=True).start()
 
     # -- Claude -----------------------------------------------------------------
 
-    def _ask_claude(self):
+    def _ask_claude(self, out):
         if not self.claude:
             raise _Problem("I don't have a Claude API key. Run setup again to add one, or say: switch to Ollama.")
         import anthropic
         for _ in range(5):  # a few rounds, in case Claude runs commands along the way
             try:
-                response = self.claude.beta.messages.create(
+                with self.claude.beta.messages.stream(
                     model=SETTINGS["ai"]["claude_model"],
                     max_tokens=2000,
                     system=system_prompt("claude"),
@@ -188,7 +267,10 @@ class Brain:
                     output_config={"effort": "low"},
                     betas=["server-side-fallback-2026-07-01"],
                     fallbacks="default",
-                )
+                ) as stream:
+                    for chunk in stream.text_stream:
+                        out.feed(chunk)
+                    response = stream.get_final_message()
             except anthropic.AuthenticationError:
                 raise _Problem("My Claude API key doesn't seem to work. Please check the key in the dot env file.")
             except anthropic.RateLimitError:
@@ -199,48 +281,62 @@ class Brain:
                 raise _Problem("Claude had a problem answering that. Please try again.")
             except anthropic.APIConnectionError:
                 raise _Problem("I can't reach the internet right now.")
+            out.flush()
 
             if response.stop_reason == "refusal":
                 self.messages = []
-                return "Sorry, I can't help with that one."
+                out._send("Sorry, I can't help with that one.")
+                return
             # Keep the full reply in the history so the conversation can continue.
             self.messages.append({"role": "assistant", "content": response.content})
             calls = [b for b in response.content if b.type == "tool_use"]
             if response.stop_reason != "tool_use" or not calls:
-                return " ".join(b.text for b in response.content if b.type == "text").strip()
+                return
             results = []
             for call in calls:
                 command = call.input.get("command", "") if isinstance(call.input, dict) else ""
                 print(f"Claude ran: {command}")
                 results.append({"type": "tool_result", "tool_use_id": call.id, "content": run_command(command)})
             self.messages.append({"role": "user", "content": results})
-        return "Sorry, that took too many steps."
+        out._send("Sorry, that took too many steps.")
 
     # -- Ollama -----------------------------------------------------------------
 
-    def _ask_ollama(self):
+    def _ask_ollama(self, out):
+        import json
         import httpx
         model = SETTINGS["ai"]["ollama_model"]
         url = SETTINGS["ai"]["ollama_url"].rstrip("/") + "/api/chat"
-        history = [{"role": m["role"], "content": m["content"] if isinstance(m["content"], str) else ""}
-                   for m in self.messages]
+        history = []
+        for i, m in enumerate(self.messages):
+            content = m["content"] if isinstance(m["content"], str) else ""
+            if i < len(self.messages) - 1:
+                content = _NOTE_RE.sub("", content)  # only the newest question needs the time
+            history.append({"role": m["role"], "content": content})
         try:
-            r = httpx.post(url, timeout=120, json={
+            with httpx.stream("POST", url, timeout=httpx.Timeout(120, connect=5), json={
                 "model": model,
-                "stream": False,
+                "stream": True,
+                "keep_alive": "30m",  # keep the model loaded so the next answer is quick
                 "messages": [{"role": "system", "content": system_prompt("ollama")}] + history,
-            })
+            }) as r:
+                if r.status_code == 404:
+                    raise _Problem(f"Ollama doesn't have the {model} model yet. In Terminal, run: ollama pull {model}")
+                if r.status_code != 200:
+                    raise _Problem("Ollama had a problem answering that.")
+                for line in r.iter_lines():
+                    if not line.strip():
+                        continue
+                    part = json.loads(line)
+                    out.feed(part.get("message", {}).get("content", ""))
+                    if part.get("done"):
+                        break
         except httpx.ConnectError:
             raise _Problem("Ollama isn't running. Open the Ollama app, then try again.")
         except httpx.TimeoutException:
             raise _Problem("Ollama took too long to answer. A smaller model might help.")
-        if r.status_code == 404:
-            raise _Problem(f"Ollama doesn't have the {model} model yet. In Terminal, run: ollama pull {model}")
-        if r.status_code != 200:
-            raise _Problem("Ollama had a problem answering that.")
-        answer = _plain(r.json().get("message", {}).get("content", ""))
-        self.messages.append({"role": "assistant", "content": answer})
-        return answer
+        out.flush()
+        self.messages.append({"role": "assistant", "content": out.text})
 
 
 class _Problem(Exception):

@@ -116,7 +116,8 @@ Open Terminal, then type `cd `, drag the Osiris folder in, press Enter, and run 
 |---|---|
 | Osiris never hears me | Open **System Settings → Privacy & Security → Microphone** and turn on **Terminal**. Then quit Terminal fully (`Cmd + Q`) and start again. |
 | It hears me but doesn't wake up | Say "Osiris" clearly, then look at the grey text in the window to see what it heard. Add that word to `wake_words` in `settings.toml`. |
-| It mishears what I ask | Osiris uses Whisper, which is good with accents. For even better results, set `whisper_model = "medium.en"` in `settings.toml` (bigger download, a little slower). Add names or words it keeps getting wrong to `hint`. |
+| It mishears what I ask | Osiris uses Whisper, which is good with accents. On Apple Silicon Macs (M1 and newer) it uses the big large-v3-turbo model, as long as you've run `bash setup.sh` since updating. Add names or words it keeps getting wrong to `hint` in `settings.toml`. |
+| Answers are slow | Osiris starts speaking as soon as the first sentence is ready. For quicker answers from Claude, set `claude_model = "claude-haiku-5-5"` in `settings.toml`. With Ollama, a smaller model (like `gemma3:1b`) is quicker. |
 | It keeps listening too long, or cuts me off | Change `stop_after_silence` in `settings.toml`. Lower means it answers sooner (try `0.5`), and higher gives you more time to pause (try `1.0`). |
 | It wakes up by accident | Remove some of the sound-alike words from `wake_words` in `settings.toml`. |
 | "Ollama isn't running" | Open the Ollama app. It needs to be running in the background. |
