@@ -71,12 +71,28 @@ def speak(text):
     speak_all([text])
 
 
+_hush = threading.Event()   # set to stop talking mid-answer
+_say = None                 # the "say" program while it's talking
+
+
+def stop_talking():
+    """Stop speaking straight away (clicking the atom does this)."""
+    _hush.set()
+    proc = _say
+    if proc is not None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+
+
 def speak_all(sentences):
     """Say each sentence as it arrives (any iterable, even one still being filled),
     keeping the "speaking" flag on the whole time so Osiris doesn't hear itself."""
-    global _voice
+    global _voice, _say
     with _speech_lock:
         speaking.set()
+        _hush.clear()
         try:
             if _voice is None:
                 _voice = pick_voice() or ""
@@ -86,8 +102,10 @@ def speak_all(sentences):
             if SETTINGS["voice"].get("rate"):
                 cmd += ["-r", str(SETTINGS["voice"]["rate"])]
             for text in sentences:
-                if text and text.strip():
-                    subprocess.run(cmd + [text], check=False)
+                if text and text.strip() and not _hush.is_set():
+                    _say = subprocess.Popen(cmd + [text])
+                    _say.wait()
+                    _say = None
         finally:
             time.sleep(0.3)
             speaking.clear()
@@ -538,7 +556,10 @@ class SubtitleWindow(Window):
     def _release(self, e):
         x0, y0 = self._pressed_at
         if abs(e.x_root - x0) < 5 and abs(e.y_root - y0) < 5:  # a click, not a drag
-            self._stop_typing() if self.typing else self._start_typing()
+            if speaking.is_set():
+                stop_talking()
+            else:
+                self._stop_typing() if self.typing else self._start_typing()
 
     def _start_typing(self):
         self.typing = True
@@ -639,6 +660,109 @@ class SubtitleWindow(Window):
         self._layout()
 
 
+class NativeSubtitleWindow(SubtitleWindow):
+    """The same floating atom and subtitles, but drawn with real Mac windows
+    (see mac_overlay.py), so only the atom and the words show, with no box behind."""
+
+    def __init__(self, on_typed):
+        import mac_overlay
+        look = SETTINGS["look"]
+        self.t = load_theme()
+        self.on_typed = on_typed
+        self.hide_job = None
+        self.state = "idle"
+        self.colour = self.t["states"]["idle"]
+        self.phase = self.spin = 0.0
+        self.heard_text = self.answer_text = ""
+        self.typing = False
+        self.visible = False
+
+        self.root = tk.Tk()  # Tk still runs everything; its own window stays hidden
+        self.root.title(NAME)
+        self.root.withdraw()
+        self.overlay = mac_overlay.Overlay(int(look.get("atom_size", 84)), self._clicked, look, self.t)
+
+        # The typing box: a small normal window that appears when you click the atom.
+        t = self.t
+        self.type_win = tk.Toplevel(self.root)
+        self.type_win.overrideredirect(True)
+        self.type_win.attributes("-topmost", True)
+        self.type_win.configure(bg=t["field"])
+        self.entry = tk.Entry(self.type_win, bg=t["field"], fg=t["fg"], insertbackground=t["fg"],
+                              relief="flat", highlightthickness=0, bd=0, font=(t["font"], 15))
+        self.entry.pack(padx=14, pady=8, fill="x")
+        self.entry.bind("<Return>", self._typed)
+        self.entry.bind("<FocusIn>", self._focus_in)
+        self.entry.bind("<Escape>", lambda e: self._stop_typing())
+        self.placeholder = True
+        self._show_placeholder()
+        self.type_win.withdraw()
+        self._animate()
+
+    def _clicked(self):
+        if speaking.is_set():
+            stop_talking()  # click the atom to make Osiris stop talking
+        elif self.typing:
+            self._stop_typing()
+        else:
+            self._start_typing()
+
+    def _start_typing(self):
+        self.typing = True
+        self._cancel_hide()
+        self._layout()
+        self.type_win.focus_force()
+        self.entry.focus_set()
+
+    def _animate(self):
+        speed = {"idle": 0.04, "listening": 0.22, "thinking": 0.14, "speaking": 0.3}[self.state]
+        self.phase += speed
+        self.spin += {"idle": 0.03, "listening": 0.12, "thinking": 0.2, "speaking": 0.14}[self.state]
+        self.colour = _mix(self.colour, self.t["states"][self.state], 0.2)
+        pulse = (math.sin(self.phase) + 1) / 2
+        if self.state == "speaking":
+            pulse = abs(math.sin(self.phase * 1.7)) * 0.6 + abs(math.sin(self.phase * 0.9)) * 0.4
+        if self.visible:
+            try:
+                self.overlay.draw(self.colour, self.spin, pulse)
+            except Exception as e:
+                print("Drawing error:", e, file=sys.stderr)
+        self.root.after(33, self._animate)
+
+    def _layout(self):
+        heard = self.heard_text
+        if not heard and not self.answer_text and self.state == "listening":
+            heard = "Listening…"
+        if not self.visible:
+            heard = answer = ""
+        else:
+            answer = self.answer_text
+        top = self.overlay.set_subtitles(heard, answer)
+        if self.typing and self.visible:
+            sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+            w = min(int(SETTINGS["look"].get("subtitle_width", 900)), int(sw * 0.8))
+            y = (top if top is not None else sh - 120) - 52
+            self.type_win.geometry(f"{w}x40+{(sw - w) // 2}+{y}")
+            self.type_win.deiconify()
+            self.type_win.lift()
+        else:
+            self.type_win.withdraw()
+
+    def show(self):
+        self._cancel_hide()
+        self.visible = True
+        self.overlay.show_atom()
+        self._layout()
+
+    def hide(self):
+        self._cancel_hide()
+        self.typing = False
+        self.visible = False
+        self.heard_text = self.answer_text = ""
+        self.overlay.hide()
+        self.type_win.withdraw()
+
+
 # ---------------------------------------------------------------------------
 # Listening
 # ---------------------------------------------------------------------------
@@ -691,6 +815,7 @@ class Listener(threading.Thread):
         noise = 300.0          # how loud the room is when nobody talks (learned as we go)
         heard_voice = False    # has anyone spoken in this sentence yet?
         quiet_for = 0.0        # seconds of silence since they last spoke
+        spoke = False          # has anyone spoken since Osiris woke up?
 
         try:
             stream = sd.RawInputStream(samplerate=self.SAMPLE_RATE, blocksize=4000,
@@ -723,7 +848,7 @@ class Listener(threading.Thread):
                     follow_up.clear()
                     rec, sentence = new_recognizer(), bytearray()
                     awake, following, awake_since = True, True, time.time()
-                    heard_voice, quiet_for = False, 0.0
+                    heard_voice, quiet_for, spoke = False, 0.0, False
                 if data is None and not awake:
                     continue
 
@@ -731,12 +856,12 @@ class Listener(threading.Thread):
                 if awake and time.time() - awake_since > limit:
                     # Time's up: use whatever was said, if anything.
                     final = json.loads(rec.FinalResult()).get("text", "")
-                    if final or len(sentence) > min_speech * 2:
+                    if final or (spoke and len(sentence) > min_speech):
                         self._request(sentence, final, False)
                     elif following:
                         self.events.put(("followup_end", None))
                     else:
-                        self.events.put(("heard", (b"", "", False)))
+                        self.events.put(("nothing", None))  # woken, but nobody asked anything
                     rec, sentence = new_recognizer(), bytearray()
                     awake = following = False
                     continue
@@ -749,6 +874,7 @@ class Listener(threading.Thread):
                 level = loudness(data)
                 if level > max(400.0, noise * 3):
                     heard_voice, quiet_for = True, 0.0
+                    spoke = True
                 else:
                     noise = noise * 0.95 + level * 0.05
                     quiet_for += len(data) / (self.SAMPLE_RATE * 2)
@@ -759,20 +885,28 @@ class Listener(threading.Thread):
                 ended = rec.AcceptWaveform(data)
                 if ended or cut:
                     # A sentence just ended.
+                    voiced = heard_voice
                     heard_voice, quiet_for = False, 0.0
                     text = json.loads(rec.Result() if ended else rec.FinalResult()).get("text", "")
                     audio, sentence = sentence, bytearray()
                     if awake:
-                        if text or len(audio) > min_speech:
+                        # Only a real request: words, or at least a voice (not just room noise).
+                        if text or (voiced and len(audio) > min_speech):
                             awake = following = False
                             rec = new_recognizer()
                             self._request(audio, text, False)
                         continue
                     rest = find_wake_word(text) if text else None
                     if rest is None and partial_woke:
-                        rest = ""  # the name was heard a moment ago; wait for the request
+                        if text:
+                            # The name showed up while you were mid-sentence, but the full
+                            # sentence says otherwise: it was a false alarm, so go back to sleep.
+                            self.events.put(("nothing", None))
+                        else:
+                            rest = ""  # the name was heard a moment ago; wait for the request
                     partial_woke = False
                     if rest is not None:
+                        spoke = False
                         self.events.put(("wake", None))
                         if rest:
                             # "Osiris, what time is it" said in one go.
@@ -832,6 +966,19 @@ def wanted_ai(text):
 
 
 
+def make_window(on_typed):
+    """The subtitles layout uses real Mac windows when it can (truly see-through),
+    and falls back to Tk elsewhere."""
+    if SETTINGS["look"].get("layout", "subtitles") != "subtitles":
+        return Window(on_typed)
+    if sys.platform == "darwin":
+        try:
+            return NativeSubtitleWindow(on_typed)
+        except Exception as e:
+            print("Couldn't draw with Mac windows, using the basic ones:", e, file=sys.stderr)
+    return SubtitleWindow(on_typed)
+
+
 class Osiris:
     def __init__(self):
         self.events = queue.Queue()
@@ -840,8 +987,7 @@ class Osiris:
                                temperature_unit=SETTINGS["weather"]["temperature_unit"] or None,
                                alert=lambda text: self.events.put(("alert", text)))
         skills.load_custom(SETTINGS.get("commands"), HERE / "my_skills")
-        layout = SubtitleWindow if SETTINGS["look"].get("layout", "subtitles") == "subtitles" else Window
-        self.window = layout(on_typed=lambda t: self.events.put(("command", t)))
+        self.window = make_window(on_typed=lambda t: self.events.put(("command", t)))
         self.ears = Transcriber(on_status=lambda s: self.events.put(("ears", s)))
         self.busy = False
         self.awake_shown = False
@@ -922,9 +1068,8 @@ class Osiris:
                 return
             text = value
             if not text.strip():
-                w.set_state("idle")
-                w.set_answer(f"I didn't catch that. Say “{NAME}” to try again.")
-                w.hide_later(4)
+                # Nothing was really said (a false alarm, or just noise): stay quiet.
+                self._handle("nothing", None)
                 return
             self.busy = True
             w.show()
@@ -945,6 +1090,13 @@ class Osiris:
             else:
                 w.set_state("idle")
                 w.hide_later(None if value else 2)
+        elif kind == "nothing":
+            self.awake_shown = False
+            if not self.busy:
+                w.set_state("idle")
+                w.set_heard("")
+                w.set_answer("")
+                w.hide_later(0.6)
         elif kind == "followup_end":
             self.awake_shown = False
             w.set_state("idle")

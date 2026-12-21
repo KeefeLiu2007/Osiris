@@ -20,7 +20,14 @@ from config import SETTINGS
 # The most accurate model that's still quick: a big Whisper made to run on
 # Apple Silicon's graphics chip (M1, M2, M3, M4...). About 1.6 GB, downloaded once.
 APPLE_MODEL = "mlx-community/whisper-large-v3-turbo"
-OTHER_MODEL = "small.en"  # for Intel Macs, which can't run the one above quickly
+OTHER_MODEL = "small.en"
+
+# Things Whisper is known to "hear" in silence or background noise.
+PHANTOMS = {
+    "", "you", "thank you", "thanks", "thank you very much", "thanks for watching",
+    "thank you for watching", "thank you so much for watching", "bye", "okay", "oh", "um", "uh",
+    "please subscribe", "subtitles by the amaraorg community", "so", "hmm", "the end",
+}  # for Intel Macs, which can't run the one above quickly
 
 
 def apple_silicon():
@@ -118,8 +125,10 @@ class Transcriber:
             )
             text = " ".join(s.text.strip() for s in segments if s.no_speech_prob < 0.6)
         text = text.strip()
-        # Whisper sometimes "hears" the hint itself in near-silence.
-        if text.rstrip(".").lower() in (hint.rstrip(".").lower(), name.lower()):
+        # Whisper sometimes "hears" the hint, or stock phrases from its training videos,
+        # in near-silence. Those aren't requests.
+        plain = re.sub(r"[^a-z ]", "", text.lower()).strip()
+        if plain in PHANTOMS or plain == re.sub(r"[^a-z ]", "", hint.lower()).strip() or plain == name.lower():
             return None
         return text or None
 
