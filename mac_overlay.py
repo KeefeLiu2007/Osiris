@@ -11,6 +11,7 @@ import math
 
 import objc
 from AppKit import (
+    NSMenu, NSMenuItem, NSObject, NSStatusBar,
     NSFontAttributeName, NSForegroundColorAttributeName, NSParagraphStyleAttributeName, NSShadowAttributeName,
     NSAttributedString, NSBezierPath, NSColor, NSEvent, NSFont, NSMakeRect, NSMakeSize,
     NSMutableParagraphStyle, NSScreen, NSShadow, NSView, NSWindow,
@@ -289,3 +290,30 @@ class Overlay:
         self.subs_win.orderFrontRegardless()
         screen_h = NSScreen.screens()[0].frame().size.height
         return int(screen_h - y - height)
+
+
+# ---------------------------------------------------------------------------
+# The menu bar item
+# ---------------------------------------------------------------------------
+
+class _MenuTarget(NSObject):
+    @objc.IBAction
+    def quitOsiris_(self, sender):
+        if self.callback:
+            self.callback()
+
+
+def add_menu_bar_item(name, on_quit):
+    """An atom in the menu bar (top right of the screen) with "Quit <name>".
+    Returns objects that must be kept, or the item disappears."""
+    item = NSStatusBar.systemStatusBar().statusItemWithLength_(-1)  # -1 = as wide as needed
+    item.button().setTitle_("⚛")
+    item.button().setToolTip_(name)
+    target = _MenuTarget.alloc().init()
+    target.callback = on_quit
+    menu = NSMenu.alloc().init()
+    quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(f"Quit {name}", "quitOsiris:", "q")
+    quit_item.setTarget_(target)
+    menu.addItem_(quit_item)
+    item.setMenu_(menu)
+    return item, target, menu
