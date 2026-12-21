@@ -27,7 +27,7 @@ from pathlib import Path
 import config
 import skills
 from brain import Brain
-from hearing import Transcriber, strip_name
+from hearing import Transcriber, is_phantom, strip_name
 from config import HERE, SETTINGS
 
 NAME = SETTINGS["assistant"]["name"]
@@ -665,7 +665,7 @@ class NativeSubtitleWindow(SubtitleWindow):
     (see mac_overlay.py), so only the atom and the words show, with no box behind."""
 
     def __init__(self, on_typed):
-        import mac_overlay
+        import mac_overlay  # fails here (before any window exists) if AppKit isn't installed
         look = SETTINGS["look"]
         self.t = load_theme()
         self.on_typed = on_typed
@@ -680,7 +680,11 @@ class NativeSubtitleWindow(SubtitleWindow):
         self.root = tk.Tk()  # Tk still runs everything; its own window stays hidden
         self.root.title(NAME)
         self.root.withdraw()
-        self.overlay = mac_overlay.Overlay(int(look.get("atom_size", 84)), self._clicked, look, self.t)
+        try:
+            self.overlay = mac_overlay.Overlay(int(look.get("atom_size", 84)), self._clicked, look, self.t)
+        except Exception:
+            self.root.destroy()
+            raise
 
         # The typing box: a small normal window that appears when you click the atom.
         t = self.t
@@ -932,6 +936,25 @@ class Listener(threading.Thread):
 # Putting it together
 # ---------------------------------------------------------------------------
 
+def _plain_words(text):
+    return " ".join(re.sub(r"[^a-z' ]", " ", text.lower()).split())
+
+
+def wants_to_quit(text):
+    """"Quit", "Osiris, quit", "exit", "shut down Osiris", "close yourself"..."""
+    t = _plain_words(text)
+    me = re.escape(NAME.lower())
+    return bool(re.fullmatch(rf"({me} )?(please )?(quit|exit|close|shut down|shutdown|turn off|switch off)"
+                             rf"( (yourself|{me}|the app|now|please))*", t)
+                or re.search(rf"\b(quit|exit|close|shut down|turn off|switch off) ({me}|yourself)\b", t))
+
+
+def wants_to_dismiss(text):
+    t = _plain_words(strip_name(text))
+    return bool(re.fullmatch(r"(ok |okay )?(never ?mind|go away|stop listening|cancel|nothing|no thanks?|"
+                             r"that's all|that's it|bye|goodbye|go to sleep|shush|be quiet|shut up)( please| thanks?)?", t))
+
+
 def asks_which_ai(text):
     """Notice questions like "which AI are you using?" or "are you on Claude or Ollama?"."""
     t = re.sub(r"[^a-z ]", " ", text.lower())
@@ -975,7 +998,10 @@ def make_window(on_typed):
         try:
             return NativeSubtitleWindow(on_typed)
         except Exception as e:
-            print("Couldn't draw with Mac windows, using the basic ones:", e, file=sys.stderr)
+            import traceback
+            traceback.print_exc()
+            config.problems.append(f"Couldn't make see-through windows, so the subtitles have a box ({e}). "
+                                   "Try running: bash setup.sh")
     return SubtitleWindow(on_typed)
 
 
@@ -991,6 +1017,13 @@ class Osiris:
         self.ears = Transcriber(on_status=lambda s: self.events.put(("ears", s)))
         self.busy = False
         self.awake_shown = False
+        self.follow_ups = 0
+        if sys.platform == "darwin":
+            try:  # an atom in the menu bar, with "Quit Osiris"
+                import mac_overlay
+                self.menu = mac_overlay.add_menu_bar_item(NAME, lambda: self.events.put(("quit", None)))
+            except Exception as e:
+                print("No menu bar item:", e, file=sys.stderr)
 
     def start(self):
         Listener(self.events).start()
@@ -1053,6 +1086,7 @@ class Osiris:
         elif kind == "wake":
             if self.busy or self.awake_shown:
                 return
+            self.follow_ups = 0
             self.awake_shown = True
             chime()
             w.set_state("listening")
@@ -1082,8 +1116,10 @@ class Osiris:
             w.set_answer(value or "Done.")
         elif kind == "done":
             self.busy = False
-            if value and SETTINGS["speech"]["follow_up_seconds"] > 0:
-                # Keep listening a few seconds for a follow-up question.
+            self.follow_ups += 1
+            if value and SETTINGS["speech"]["follow_up_seconds"] > 0 and self.follow_ups <= 3:
+                # Keep listening a few seconds for a follow-up question
+                # (a few times in a row at most, then say the name again).
                 w.set_state("listening")
                 self.awake_shown = True
                 follow_up.set()
@@ -1114,7 +1150,11 @@ class Osiris:
                 w.set_state("idle")
                 w.hide_later(15)
         elif kind == "quit":
-            w.root.destroy()
+            stop_talking()
+            try:
+                w.hide()
+            finally:
+                w.root.quit()
 
     def _announce(self, text):
         time.sleep(0.8)
@@ -1123,15 +1163,21 @@ class Osiris:
 
     def _transcribe_then_respond(self, audio, vosk_text, had_name):
         text = None
+        whisper_listened = False
         if self.ears.ready and audio:
             try:
                 text = self.ears.transcribe(audio)
+                whisper_listened = True
             except Exception as e:
                 print("Whisper error:", e, file=sys.stderr)
+            if text and is_phantom(text, f"{NAME}. " + SETTINGS["speech"].get("hint", "")):
+                text = None
             if text and had_name:
                 text = strip_name(text)
-        if not text:
+        if not text and not whisper_listened:
             text = vosk_text  # fall back to the basic recognizer
+        # If Whisper (the accurate one) heard nothing real, trust it: the basic
+        # recognizer tends to turn background noise into words like "the".
         if not text or not text.strip():
             self.busy = False
             self.events.put(("command", ""))
@@ -1141,10 +1187,15 @@ class Osiris:
 
     def _respond(self, text):
         low = text.lower()
-        if re.search(r"\b(quit|exit|close|shut down|turn off) (yourself|" + re.escape(NAME.lower()) + r")\b|^(quit|exit)$", low):
+        if wants_to_quit(low):
             self.events.put(("answer", "Goodbye!"))
             speak("Goodbye!")
             self.events.put(("quit", None))
+            return
+        if wants_to_dismiss(low):
+            # "never mind", "go away", "stop listening": just hide, no reply.
+            self.busy = False
+            self.events.put(("nothing", None))
             return
         reply = None
         target = None if asks_which_ai(low) else wanted_ai(low)
@@ -1195,16 +1246,54 @@ class Osiris:
         self.events.put(("done", reply))
 
 
-def only_one_osiris():
-    """Stop here if Osiris is already running (for example, started at login)."""
-    import fcntl
-    global _lock_file
-    _lock_file = open(Path.home() / ".osiris.lock", "w")
+def _other_osiris_processes():
     try:
-        fcntl.flock(_lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        print(f"{NAME} is already running. Say \"{NAME}\" to use it, or say \"{NAME}, quit\" to stop it.")
+        out = subprocess.run(["pgrep", "-f", r"python[0-9.]* .*osiris\.py"],
+                             capture_output=True, text=True).stdout
+    except Exception:
+        return []
+    import os
+    return [int(p) for p in out.split() if p.isdigit() and int(p) != os.getpid()]
+
+
+def only_one_osiris():
+    """Make sure only one Osiris runs. If an older one is already running (for
+    example, started at login before you updated), close it and take over, so
+    starting Osiris always gives you the newest version."""
+    import fcntl
+    import os
+    import signal
+    global _lock_file
+    path = Path.home() / ".osiris.lock"
+    _lock_file = open(path, "a+")
+    for attempt in range(60):
+        try:
+            fcntl.flock(_lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if attempt == 0:
+                print(f"An older {NAME} is running. Closing it and starting this one instead…")
+            try:
+                _lock_file.seek(0)
+                old = int(_lock_file.read().strip() or 0)
+            except ValueError:
+                old = 0
+            olds = [old] if old else _other_osiris_processes()  # older versions didn't save their number
+            for pid in olds:
+                if pid == os.getpid():
+                    continue
+                try:
+                    os.kill(pid, signal.SIGKILL if attempt >= 30 else signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            time.sleep(0.1)
+    else:
+        print(f"Couldn't close the older {NAME}. Say \"{NAME}, quit\" to stop it, then try again.")
         sys.exit(0)
+    _lock_file.seek(0)
+    _lock_file.truncate()
+    _lock_file.write(str(os.getpid()))
+    _lock_file.flush()
 
 
 def hide_dock_icon():
@@ -1224,3 +1313,5 @@ if __name__ == "__main__":
         app.start()
     except KeyboardInterrupt:
         print("\nBye!")
+    import os
+    os._exit(0)  # make sure nothing keeps running in the background after quitting

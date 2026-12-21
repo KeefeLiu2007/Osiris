@@ -14,7 +14,9 @@ Then ask it something:
 | News | "What's the news?" · "News about football" |
 | The web | "Search for chocolate cake recipes" · "Play lo-fi music" (opens YouTube) |
 | Anything else | "Why is the sky blue?" · "Give me a 3-day workout plan". These are answered by Claude. |
-| Stopping Osiris | "Osiris, quit" |
+| Stopping Osiris | "Osiris, quit", or click the ⚛ in the menu bar and choose **Quit Osiris** |
+| Making it stop talking | Click the atom |
+| Sending it away | "Never mind" or "Go away" |
 
 You can say it all in one go ("Osiris, what time is it?") or say "Osiris", wait for the chime, and then ask.
 **Follow-ups:** after Osiris answers, it keeps listening for a few seconds (the atom turns pink), so you can just ask "what about tomorrow?" or "tell me more" without saying its name again. It remembers the conversation for 30 minutes.
@@ -90,7 +92,7 @@ bash autostart.sh on
 
 This makes a small **Osiris** app (in your home folder's Applications folder) and adds it to your Login Items, so Osiris starts by itself every time you log in. There's no Terminal window and no Dock icon. Just say "Osiris".
 - macOS will ask again whether **Osiris** can use the microphone. Click **Allow**.
-- To stop it for now, say "Osiris, quit". To turn off starting at login, run `bash autostart.sh off`.
+- To stop it for now, say "Osiris, quit", or click the ⚛ in the menu bar and choose **Quit Osiris**. If it ever gets stuck, run `pkill -f osiris.py` in Terminal. To turn off starting at login, run `bash autostart.sh off`.
 
 ### Getting updates
 
@@ -102,7 +104,7 @@ git pull
 bash setup.sh
 ```
 
-Then say "Osiris, quit" and start it again (`bash start.sh`, or open the Osiris app). If you use autostart, run `bash autostart.sh on` again after updating.
+Then start it again (`bash start.sh`, or open the Osiris app). Starting Osiris automatically closes any older copy that's still running, so you always get the new version. If you use autostart, run `bash autostart.sh on` again after updating.
 
 ### Next time
 

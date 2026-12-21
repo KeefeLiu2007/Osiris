@@ -36,7 +36,11 @@ def _custom_abilities():
     return "\n".join(lines)
 
 
-def system_prompt(provider):
+def today():
+    return datetime.now().strftime("%A %-d %B %Y")
+
+
+def system_prompt(provider, day=None):
     """Everything the AI needs to know about itself. Built the same way every time,
     so the conversation history stays valid."""
     name = SETTINGS["assistant"]["name"]
@@ -63,9 +67,7 @@ a word looks wrong, guess what was meant.
 
 How you work: {engine} If asked which AI or model you are, say exactly that. The user can switch by
 saying "{name}, switch to Claude" or "{name}, switch to Ollama". The user's location is {location}.
-Each message ends with a background note giving the current date and time. Use it only when the
-question needs it. Never read it out, never start a reply with the date or time, and never copy
-the note's format.
+Today is {day or today()}. Only mention the date if the user asks about it.
 
 What the {name} app can do by itself:
 {BUILT_IN_ABILITIES.format(name=name)}{custom}
@@ -114,14 +116,9 @@ def load_api_key():
     return None
 
 
-NOTE = "\n\n(Background note, not to be read out: it is now {stamp}.)"
-_NOTE_RE = re.compile(r"\n\n\(Background note, not to be read out: [^)]*\)$")
-
-
 def _strip_date(text):
     """Safety net: drop a date or time that the AI echoed at the start of its reply."""
-    text = re.sub(r"^\s*[\[(][^\])]{0,60}\b(19|20)\d\d\b[^\])]{0,30}[\])]\s*", "", text)
-    return re.sub(r"^\s*\(?Background note[^)]*\)?\s*", "", text)
+    return re.sub(r"^\s*[\[(][^\])]{0,60}\b(19|20)\d\d\b[^\])]{0,30}[\])]\s*", "", text)
 
 
 class _Sentences:
@@ -176,6 +173,7 @@ class Brain:
     def __init__(self):
         self.provider = SETTINGS["ai"]["provider"]
         self.messages = []
+        self.day = today()
         self.last_used = 0.0
         self.claude = None
         key = load_api_key()
@@ -196,8 +194,10 @@ class Brain:
         remember_provider(provider)
 
     def _maybe_forget(self):
-        if time.time() - self.last_used > SETTINGS["memory"]["forget_after_minutes"] * 60 or len(self.messages) > 60:
+        if (time.time() - self.last_used > SETTINGS["memory"]["forget_after_minutes"] * 60
+                or len(self.messages) > 60 or self.day != today()):
             self.messages = []
+            self.day = today()  # a new conversation starts with today's date in the instructions
         self.last_used = time.time()
 
     def remember(self, text, reply):
@@ -215,10 +215,7 @@ class Brain:
         as soon as it's ready (everything in the answer goes through it)."""
         self._maybe_forget()
         start = len(self.messages)
-        # The time goes at the end of each question (the system prompt never changes),
-        # worded so the AI doesn't read it out.
-        stamp = datetime.now().strftime("%A %-d %B %Y, %-I:%M %p")
-        self.messages.append({"role": "user", "content": text + NOTE.format(stamp=stamp)})
+        self.messages.append({"role": "user", "content": text})
         out = _Sentences(on_sentence)
         try:
             if self.provider == "ollama":
@@ -261,7 +258,7 @@ class Brain:
                 with self.claude.beta.messages.stream(
                     model=SETTINGS["ai"]["claude_model"],
                     max_tokens=2000,
-                    system=system_prompt("claude"),
+                    system=system_prompt("claude", self.day),
                     messages=self.messages,
                     tools=[COMMAND_TOOL],
                     output_config={"effort": "low"},
@@ -310,15 +307,13 @@ class Brain:
         history = []
         for i, m in enumerate(self.messages):
             content = m["content"] if isinstance(m["content"], str) else ""
-            if i < len(self.messages) - 1:
-                content = _NOTE_RE.sub("", content)  # only the newest question needs the time
             history.append({"role": m["role"], "content": content})
         try:
             with httpx.stream("POST", url, timeout=httpx.Timeout(120, connect=5), json={
                 "model": model,
                 "stream": True,
                 "keep_alive": "30m",  # keep the model loaded so the next answer is quick
-                "messages": [{"role": "system", "content": system_prompt("ollama")}] + history,
+                "messages": [{"role": "system", "content": system_prompt("ollama", self.day)}] + history,
             }) as r:
                 if r.status_code == 404:
                     raise _Problem(f"Ollama doesn't have the {model} model yet. In Terminal, run: ollama pull {model}")

@@ -54,6 +54,20 @@ def choose_model():
     return "faster", choice
 
 
+def _words(text):
+    return re.sub(r"[^a-z' ]", " ", text.lower()).split()
+
+
+def is_phantom(text, hint=""):
+    """True if Whisper's text isn't a real request: a stock phrase it makes up in
+    silence, or just words copied from its hint (like "Ollama, Claude, Spotify")."""
+    words = _words(text)
+    if not words or " ".join(words).replace("'", "") in PHANTOMS:
+        return True
+    hint_words = set(_words(hint)) | {"and", "a", "the", "or"}
+    return all(w in hint_words for w in words)
+
+
 class Transcriber:
     """Whisper speech-to-text. Loads in the background so Osiris starts quickly.
     All the work happens on one thread of its own (the Apple Silicon version needs that)."""
@@ -127,8 +141,7 @@ class Transcriber:
         text = text.strip()
         # Whisper sometimes "hears" the hint, or stock phrases from its training videos,
         # in near-silence. Those aren't requests.
-        plain = re.sub(r"[^a-z ]", "", text.lower()).strip()
-        if plain in PHANTOMS or plain == re.sub(r"[^a-z ]", "", hint.lower()).strip() or plain == name.lower():
+        if is_phantom(text, hint):
             return None
         return text or None
 
