@@ -87,7 +87,8 @@ rate = 0
 
 [look]
 # "subtitles" - just the floating atom in the corner, and what Osiris says as
-#               subtitles at the bottom of the screen. Click the atom to type.
+#               subtitles at the bottom of the screen. Click the atom to type
+#               (or, while it's talking, to make it stop).
 # "panel"     - the atom and the text together in one small window.
 layout = "subtitles"
 
